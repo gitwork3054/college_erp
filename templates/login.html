@@ -34,6 +34,7 @@
         {% for category, message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}
       {% endwith %}
       <form method="post" id="login-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="username">Username</label>
         <input id="username" name="username" autocomplete="username" placeholder="Enter your username" required>
         <label for="password">Password</label>
@@ -44,13 +45,13 @@
         <div class="form-row"><label class="remember"><input id="remember-username" type="checkbox"> Remember username</label><button type="button" class="link" onclick="alert('Please contact the system administrator to reset your password.')">Forgot password?</button></div>
         <button class="primary" type="submit">Sign In Securely</button>
       </form>
-      <details class="demo-hint">
+      {% if demo_mode %}<details class="demo-hint">
         <summary>DEMO ACCESS</summary>
         <div class="chips">
-          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIO','pio_civil'),('Electrical PIO','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety')] %}<button type="button" class="chip" data-u="{{ user }}" title="{{ user }}">{{ label }}</button>{% endfor %}
+          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIO','pio_civil'),('Electrical PIO','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" title="{{ user }}">{{ label }}</button>{% endfor %}
         </div>
         <div>Tap a role to autofill · Password for all accounts: <code>1234</code></div>
-      </details>
+      </details>{% endif %}
       <p class="security">🔒 Your session is protected · Version 2.0</p>
     </section>
   </main>

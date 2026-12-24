@@ -45,13 +45,15 @@ This is a separate browser-compatible showcase of the College ERP desktop applic
 - Equipment Management: `manager_equipment` / `1234`
 - Maintenance Management: `manager_maintenance` / `1234`
 - Safety Management: `manager_safety` / `1234`
+- General Management: `manager_other` / `1234`
 
-## Test locally
+## Test locally (demo only)
 
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+$env:ERP_DEMO_MODE="1"
 python app.py
 ```
 
@@ -91,3 +93,7 @@ Original backend and permissions retained. Complaint, inventory, PIO, notificati
 ## Creator permissions
 
 New complaints and inventory requests store the authenticated username in created_by; PIO reports already record it. All changes are enforced server-side: only the creator or Dean can edit or archive an entry. Users in the same department gain no edit permission merely from department membership. Legacy records with no recorded creator are Dean-only. Archive content edits preserve archive status and timestamps. The Dean retains status/remarks control. PIO entries support their own native detail/edit dialog and archive table.
+
+## Production readiness
+
+See [PRODUCTION.md](PRODUCTION.md) for the separate production configuration, individual password provisioning, persistent storage, notification worker and backup setup. This free showcase is demo-only.

@@ -7,5 +7,7 @@ services:
     startCommand: gunicorn app:app
     healthCheckPath: /health
     envVars:
+      - key: ERP_DEMO_MODE
+        value: "1"
       - key: SECRET_KEY
         generateValue: true

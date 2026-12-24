@@ -12,10 +12,11 @@ const original=new WeakMap();
 function t(value){return language==='gu'?(gu[value]||value):value}
 function applyLanguage(){
   document.documentElement.lang=language==='gu'?'gu':'en';
+  document.querySelectorAll('option').forEach(el=>{if(!el.hasAttribute('value'))el.value=el.textContent.trim();if(!el.dataset.original)el.dataset.original=el.textContent.trim()});
   document.querySelectorAll('[data-i18n]').forEach(el=>{if(!original.has(el))original.set(el,el.textContent.trim());el.textContent=t(original.get(el))});
   document.querySelectorAll('[data-value]').forEach(el=>el.textContent=t(el.dataset.value));
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>el.placeholder=t(el.dataset.i18nPlaceholder));
-  document.querySelectorAll('option').forEach(el=>{if(!el.dataset.original)el.dataset.original=el.textContent.trim();el.textContent=t(el.dataset.original)});
+  document.querySelectorAll('option').forEach(el=>{el.textContent=t(el.dataset.original)});
   const active=document.querySelector('.page.active-page'); if(active) setHeader(active.id);
 }
 function setHeader(id){const pair=titles[id]||titles.overview;document.getElementById('page-title').textContent=t(pair[0]);document.getElementById('page-subtitle').textContent=t(pair[1])}
@@ -26,7 +27,7 @@ let modalReturnFocus=null;function openModal(id){if(['complaint-modal','inventor
 function closeModal(id){if(['complaint-modal','inventory-modal','pio-modal'].includes(id)&&window.erpCloseCreate){window.erpCloseCreate(id);return}if(id==='pio-detail-modal'&&window.erpClosePIO){window.erpClosePIO();return}if(id==='department-modal'&&window.erpCloseDepartment){window.erpCloseDepartment();return}if(id==='detail-modal'&&window.erpCloseRecord){window.erpCloseRecord();return}document.getElementById(id)?.classList.remove('open');document.body.classList.remove('modal-open');modalReturnFocus?.focus()}
 function toast(message,error=false){const box=document.getElementById('toast');box.textContent=t(message);box.classList.toggle('error',error);box.classList.add('show');setTimeout(()=>box.classList.remove('show'),2800)}
 window.openModal=openModal;window.closeModal=closeModal;
-document.querySelectorAll('.api-form').forEach(form=>form.addEventListener('submit',async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{const response=await fetch(form.action,{method:'POST',body:new FormData(form)});const data=await response.json();if(!response.ok)throw new Error(data.error);toast(data.message);setTimeout(()=>location.reload(),650)}catch(error){toast(error.message,true)}finally{button.disabled=false}}));
+document.querySelectorAll('.api-form').forEach(form=>form.addEventListener('submit',async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{const response=await erpFetch(form.action,{method:'POST',body:new FormData(form)});const data=await response.json();if(!response.ok)throw new Error(data.error);toast(data.message);setTimeout(()=>location.reload(),650)}catch(error){toast(error.message,true)}finally{button.disabled=false}}));
 function escapeDetail(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function detailRow(label,value){return `<div class="detail-row"><span>${escapeDetail(t(label))}</span><strong>${escapeDetail(value||'—')}</strong></div>`}
 function openRecord(row){
@@ -66,7 +67,7 @@ async function mutate(method){
       options.body=JSON.stringify(currentKind==='complaints'?{subject:primary,category:secondary,description:detail,priority}:{item:primary,quantity:secondary,reason:detail,priority});
     }
   }
-  const response=await fetch(`/api/${currentKind}/${currentRecord.id}`,options),data=await response.json();if(!response.ok)throw new Error(data.error);toast(data.message);setTimeout(()=>location.reload(),600)
+  const response=await erpFetch(`/api/${currentKind}/${currentRecord.id}`,options),data=await response.json();if(!response.ok)throw new Error(data.error);toast(data.message);setTimeout(()=>location.reload(),600)
 }
 
 
@@ -76,21 +77,60 @@ document.getElementById('complaint-search').addEventListener('input',filterCompl
 function filterPio(){const q=(document.getElementById('pio-search')?.value||'').toLowerCase(),type=document.getElementById('pio-type')?.value||'all',selectedDate=document.getElementById('pio-date')?.value||'';document.querySelectorAll('#pio-reports .pio-row').forEach(row=>{const record=JSON.parse(row.dataset.record);row.hidden=!(JSON.stringify(record).toLowerCase().includes(q)&&(type==='all'||record.report_type===type)&&(!selectedDate||record.report_date===selectedDate))})}
 document.getElementById('pio-search')?.addEventListener('input',filterPio);document.getElementById('pio-type')?.addEventListener('change',filterPio);document.getElementById('pio-date')?.addEventListener('change',filterPio);
 // PIO rows use the independent creator-permission dialog.
-const pioDepartment=document.getElementById('pio-department'),pioCategory=document.getElementById('pio-category');const pioOptions={Civil:['Pipe','Flooring','Civil Work'],Electrical:['Fan','Plug','Switchboard']};function refreshPioCategories(){if(!pioDepartment||!pioCategory)return;pioCategory.innerHTML=pioOptions[pioDepartment.value].map(item=>`<option value="${item}">${t(item)}</option>`).join('')}pioDepartment?.addEventListener('change',refreshPioCategories);
+const pioDepartment=document.getElementById('pio-department'),pioCategory=document.getElementById('pio-category');const pioOptions={Civil:['Pipe','Flooring','Civil Work'],Electrical:['Fan','Plug','Switchboard']};function refreshPioCategories(){if(!pioDepartment||!pioCategory)return;pioCategory.innerHTML=(pioOptions[pioDepartment.value]||[]).map(item=>`<option value="${item}" data-original="${item}">${t(item)}</option>`).join('')}pioDepartment?.addEventListener('change',refreshPioCategories);
 document.querySelector('#pio-modal input[name="report_date"]')?.setAttribute('value',new Date().toISOString().slice(0,10));
 const reportDuration=document.getElementById('report-duration'),downloadFrom=document.getElementById('download-from'),downloadTo=document.getElementById('download-to');
 function syncReportDuration(){if(!reportDuration)return;const custom=reportDuration.value==='custom';document.querySelectorAll('.custom-date').forEach(el=>el.classList.toggle('visible',custom))}
 reportDuration?.addEventListener('change',syncReportDuration);downloadFrom?.addEventListener('change',syncReportDuration);downloadTo?.addEventListener('change',syncReportDuration);syncReportDuration();
 document.getElementById('download-report')?.addEventListener('click',()=>{const params=new URLSearchParams({dataset:document.getElementById('download-dataset').value,format:document.getElementById('download-format').value});if(reportDuration.value==='custom'){if(!downloadFrom.value||!downloadTo.value)return toast(language==='gu'?'બંને કસ્ટમ તારીખો પસંદ કરો.':'Select both custom dates.',true);params.set('date_from',downloadFrom.value);params.set('date_to',downloadTo.value)}else params.set('period',reportDuration.value);window.location.href=`/reports/download?${params}`});
-document.getElementById('mark-read')?.addEventListener('click',async()=>{const response=await fetch('/api/notifications/read',{method:'POST'}),data=await response.json();if(response.ok){toast(data.message);setTimeout(()=>location.reload(),500)}else toast(data.error,true)});
+document.getElementById('mark-read')?.addEventListener('click',async()=>{const response=await erpFetch('/api/notifications/read',{method:'POST'}),data=await response.json();if(response.ok){toast(data.message);setTimeout(()=>location.reload(),500)}else toast(data.error,true)});
 let lastUnread=Number(document.querySelector('.nav-count')?.textContent||0);
-function openNotification(kind,id){if(!kind||!id)return;const page=kind==='pio'?'pio-reports':kind;const selector=kind==='pio'?'.pio-row':'.record-row';let target=[...document.querySelectorAll(selector)].find(row=>{try{return JSON.parse(row.dataset.record).id===id}catch(error){return false}});if(target){showPage(target.dataset.archived==='true'?'archives':page);target.click()}else toast(language==='gu'?'આ રેકોર્ડ ઉપલબ્ધ નથી.':'This record is no longer available.',true)}
+async function openNotification(kind,id){
+  if(!kind||!id)return;
+  try{
+    const response=await erpFetch('/api/records/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id));
+    if(!response.ok)throw Error('Record unavailable');
+    const {record}=await response.json();const page=kind==='pio'?'pio-reports':kind;
+    const row=document.createElement('tr');row.dataset.kind=kind;row.dataset.record=JSON.stringify(record);row.dataset.archived=String(Boolean(record.archived));
+    showPage(record.archived?'archives':page);
+    if(kind==='pio')window.erpPIODetails(row);else window.erpRecordDetails(row);
+  }catch(error){toast(language==='gu'?'આ રેકોર્ડ ઉપલબ્ધ નથી.':'This record is no longer available.',true)}
+}
 document.getElementById('notification-list')?.addEventListener('click',event=>{const item=event.target.closest('.notification-item');if(item)openNotification(item.dataset.kind,item.dataset.recordId)});
 document.getElementById('notification-list')?.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();const item=event.target.closest('.notification-item');if(item)openNotification(item.dataset.kind,item.dataset.recordId)}});
-async function refreshNotifications(){try{const response=await fetch('/api/notifications',{headers:{Accept:'application/json'}});if(!response.ok)return;const data=await response.json();const headerDot=document.getElementById('header-unread');if(headerDot)headerDot.hidden=!data.unread;const nav=document.querySelector('[data-page="notifications"]');let badge=nav?.querySelector('.nav-count');if(data.unread&&!badge){badge=document.createElement('em');badge.className='nav-count';nav.appendChild(badge)}if(badge){badge.textContent=data.unread;badge.hidden=!data.unread}const list=document.getElementById('notification-list');if(list)list.innerHTML=data.notifications.length?data.notifications.map(item=>`<article class="notification-item event-${item.event_type||'update'} ${item.is_read?'':'unread'}" data-kind="${item.record_type||''}" data-record-id="${item.record_id||''}" tabindex="0"><span>●</span><div><strong>${item.message}</strong><small>${item.created_at}</small></div><i>›</i></article>`).join(''):`<div class="empty-state">${t('No notifications yet.')}</div>`;if(data.unread>lastUnread)toast(language==='gu'?'નવી પ્રવૃત્તિ સૂચના મળી.':'New activity notification received.');lastUnread=data.unread}catch(error){/* Keep the interface usable during a temporary network interruption. */}}
+async function refreshNotifications(){
+  try{
+    const response=await erpFetch('/api/notifications');if(!response.ok)return;const data=await response.json();
+    const headerDot=document.getElementById('header-unread');if(headerDot)headerDot.hidden=!data.unread;
+    const nav=document.querySelector('.nav[data-page="notifications"]');let badge=nav?.querySelector('.nav-count');
+    if(data.unread&&!badge){badge=document.createElement('em');badge.className='nav-count';nav.appendChild(badge)}
+    if(badge){badge.textContent=data.unread;badge.hidden=!data.unread}
+    const list=document.getElementById('notification-list');
+    if(list){
+      list.replaceChildren();
+      if(!data.notifications.length){const empty=document.createElement('div');empty.className='empty-state';empty.textContent=t('No notifications yet.');list.append(empty)}
+      for(const item of data.notifications){
+        const article=document.createElement('article');article.className='notification-item event-'+(item.event_type||'update')+(item.is_read?'':' unread');
+        article.dataset.kind=item.record_type||'';article.dataset.recordId=item.record_id||'';article.tabIndex=0;
+        const dot=document.createElement('span');dot.textContent='●';const detail=document.createElement('div');const message=document.createElement('strong');message.textContent=item.message;
+        const stamp=document.createElement('small');stamp.textContent=item.created_at;detail.append(message,stamp);const arrow=document.createElement('i');arrow.textContent='›';article.append(dot,detail,arrow);list.append(article)
+      }
+    }
+    if(data.unread>lastUnread)toast(language==='gu'?'નવી પ્રવૃત્તિ સૂચના મળી.':'New activity notification received.');lastUnread=data.unread;
+  }catch(error){/* Keep the interface usable during a temporary network interruption. */}
+}
 setInterval(refreshNotifications,15000);
-const notifyEmail=document.getElementById('notify-email'),notifyMobile=document.getElementById('notify-mobile'),notifyInapp=document.getElementById('notify-inapp'),notifyEmailEnabled=document.getElementById('notify-email-enabled'),notifySmsEnabled=document.getElementById('notify-sms-enabled');if(notifyEmail){notifyEmail.value=localStorage.getItem('erpNotifyEmail')||'';notifyMobile.value=localStorage.getItem('erpNotifyMobile')||'';notifyInapp.checked=localStorage.getItem('erpNotifyInapp')!=='false';notifyEmailEnabled.checked=localStorage.getItem('erpNotifyEmailEnabled')==='true';notifySmsEnabled.checked=localStorage.getItem('erpNotifySmsEnabled')==='true'}
-document.getElementById('save-notifications')?.addEventListener('click',async()=>{const payload={email:notifyEmail.value,mobile:notifyMobile.value,in_app:notifyInapp.checked,email_enabled:notifyEmailEnabled.checked,sms_enabled:notifySmsEnabled.checked};const response=await fetch('/api/notification-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)return toast(data.error,true);localStorage.setItem('erpNotifyEmail',payload.email);localStorage.setItem('erpNotifyMobile',payload.mobile);localStorage.setItem('erpNotifyInapp',payload.in_app);localStorage.setItem('erpNotifyEmailEnabled',payload.email_enabled);localStorage.setItem('erpNotifySmsEnabled',payload.sms_enabled);toast(data.message)});
+const notifyEmail=document.getElementById('notify-email'),notifyMobile=document.getElementById('notify-mobile'),notifyInapp=document.getElementById('notify-inapp'),notifyEmailEnabled=document.getElementById('notify-email-enabled'),notifySmsEnabled=document.getElementById('notify-sms-enabled');
+for(const key of ['erpNotifyEmail','erpNotifyMobile','erpNotifyInapp','erpNotifyEmailEnabled','erpNotifySmsEnabled'])localStorage.removeItem(key);
+if(notifyEmail){
+ const prefs=window.erpNotificationSettings||{};
+ notifyEmail.value=prefs.email||'';notifyMobile.value=prefs.mobile||'';notifyInapp.checked=prefs.in_app!==0;notifyEmailEnabled.checked=Boolean(prefs.email_enabled);notifySmsEnabled.checked=Boolean(prefs.sms_enabled);
+}
+document.getElementById('save-notifications')?.addEventListener('click',async()=>{
+ const payload={email:notifyEmail.value,mobile:notifyMobile.value,in_app:notifyInapp.checked,email_enabled:notifyEmailEnabled.checked,sms_enabled:notifySmsEnabled.checked};
+ if(!notifyEmail.reportValidity())return;
+ try{const response=await erpFetch('/api/notification-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw Error(data.error);toast(data.message);await refreshNotifications()}catch(error){toast(error.message,true)}
+});
 const languageSelect=document.getElementById('language'),density=document.getElementById('density'),fontSize=document.getElementById('font-size'),fontWeight=document.getElementById('font-weight'),confirmDelete=document.getElementById('confirm-delete');
 function applyDisplayPreferences(){
   const size=localStorage.getItem('erpFontSize')||'medium',weight=localStorage.getItem('erpFontWeight')||'medium';
