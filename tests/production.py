@@ -1,5 +1,6 @@
 """Run in a clean process. Tests production settings without contacting external providers."""
 import io
+import secrets
 import os
 import sys
 import sqlite3
@@ -11,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 tmp = tempfile.TemporaryDirectory()
 root = Path(tmp.name)
-os.environ.update(ERP_DEMO_MODE="0", SECRET_KEY="production-regression-only-secret-not-a-real-key", DATABASE_PATH=str(root/"db.sqlite"), UPLOAD_DIR=str(root/"uploads"), AUTO_BACKUP_DIR=str(root/"backups"))
+os.environ.update(ERP_DEMO_MODE="0", SECRET_KEY=secrets.token_hex(32), ERP_DEMO_PASSWORD=secrets.token_urlsafe(24), DATABASE_PATH=str(root/"db.sqlite"), UPLOAD_DIR=str(root/"uploads"), AUTO_BACKUP_DIR=str(root/"backups"))
 import app as a
 from reportlab.pdfgen import canvas
 
@@ -33,12 +34,14 @@ with a.db() as db:
     check("Production does not seed demo complaints/inventory/PIO", all(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]==0 for table in ("complaints","inventory","pio_reports")))
 c = a.app.test_client()
 check("Demo autofill hidden", b"DEMO ACCESS" not in c.get("/",base_url="https://localhost").data)
-check("Default demo password refused", login(c,"dean","1234").status_code==200)
+check("Default demo password refused", login(c,"dean",os.environ["ERP_DEMO_PASSWORD"]).status_code==200)
 runner = a.app.test_cli_runner()
+passwords = {u:secrets.token_urlsafe(24) for u in ("dean","hod_anatomy","pio_civil","manager_other")}
+rotated_password=secrets.token_urlsafe(24)
 for username in ("dean","hod_anatomy","pio_civil","manager_other"):
-    r = runner.invoke(args=["set-password",username],input="Test-Unique-Strong-Password!\nTest-Unique-Strong-Password!\n")
+    r = runner.invoke(args=["set-password",username],input=(passwords[username]+"\n")*2)
     check("Password provisioned "+username, r.exit_code==0)
-check("Individual production login",login(c,"dean","Test-Unique-Strong-Password!").status_code==302)
+check("Individual production login",login(c,"dean",passwords["dean"]).status_code==302)
 with c.session_transaction(base_url="https://localhost") as sess:
     check("No password in session", "password" not in sess and "password_hash" not in sess)
 check("Secure cookie enabled",a.app.config["SESSION_COOKIE_SECURE"])
@@ -47,7 +50,7 @@ check("Missing CSRF rejected",c.post("/api/notifications/read",base_url="https:/
 check("Bad CSRF rejected",c.post("/api/notifications/read",base_url="https://localhost",headers={"X-CSRF-Token":"no"}).status_code==403)
 h=a.app.test_client();p=a.app.test_client();m=a.app.test_client()
 for client,user in ((h,"hod_anatomy"),(p,"pio_civil"),(m,"manager_other")):
-    check("Production account "+user,login(client,user,"Test-Unique-Strong-Password!").status_code==302)
+    check("Production account "+user,login(client,user,passwords[user]).status_code==302)
 buf=io.BytesIO(); pdf=canvas.Canvas(buf);pdf.drawString(20,20,"Test PDF");pdf.save()
 r=req(h,"POST","/api/complaints",data={"subject":"Other request","category":"Other","description":"Testing","attachment":(io.BytesIO(buf.getvalue()),"test.pdf")})
 check("Create production record with PDF",r.status_code==200)
@@ -81,10 +84,10 @@ with sqlite3.connect(target/"college_erp.db") as restored:
     check("Backup includes actual record",restored.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]==1)
 check("Backup includes exact attachment",(target/"uploads"/row["attachment"]).read_bytes()==buf.getvalue())
 a.backup_if_due();check("Daily backup idempotent",len(list((root/"backups").glob("erp-backup-*")))==1)
-r=runner.invoke(args=["set-password","dean"],input="Changed-Unique-Password!\nChanged-Unique-Password!\n")
+r=runner.invoke(args=["set-password","dean"],input=(rotated_password+"\n")*2)
 check("Password rotation succeeds",r.exit_code==0)
 check("Password rotation invalidates existing session",c.get("/dashboard",base_url="https://localhost").status_code==302)
-check("Rotated password works",login(c,"dean","Changed-Unique-Password!").status_code==302)
+check("Rotated password works",login(c,"dean",rotated_password).status_code==302)
 blocked=a.app.test_client()
 for _ in range(10): login(blocked,"manager_safety","wrong")
 check("Repeated invalid logins throttled",login(blocked,"manager_safety","wrong").status_code==429)

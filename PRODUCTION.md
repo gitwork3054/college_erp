@@ -42,3 +42,7 @@ Run `python tests/regression.py` and `python tests/production.py` from the repos
 ### Release approval
 
 Before changing the live environment: provision strong per-user passwords, persistent directories, independent off-site backups, HTTPS and configured external providers if desired; run acceptance tests in staging and verify restored data. No external provider or production data is configured by this source change.
+
+### Advanced Workspace release
+
+See [ADVANCED.md](ADVANCED.md). Take a verified backup before the additive schema migration and trial the three phases on staging before using live college records. Activate individual authenticator enrollment for privileged accounts; recover the protected Dean authenticator only through the restricted console (`flask --app app reset-2fa dean`). The persistent database and backups contain sensitive data and authenticator seeds: restrict access and encrypt storage/backups. Enable HTTPS for installable PWA usage. Smart assistance is local rule-based decision support; no external AI service is configured.

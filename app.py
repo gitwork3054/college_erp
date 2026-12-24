@@ -1,4 +1,5 @@
 import os
+import sys
 import sqlite3
 import csv
 import secrets
@@ -23,7 +24,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from flask import (Flask, Response, flash, jsonify, redirect, render_template,
-                   request, send_from_directory, session, url_for)
+                   request, send_from_directory, session, url_for, has_request_context)
 from werkzeug.utils import secure_filename
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -39,7 +40,10 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 DATABASE.parent.mkdir(parents=True, exist_ok=True)
 DEMO_MODE = os.environ.get("ERP_DEMO_MODE", "0") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY")
-if not DEMO_MODE and (not SECRET_KEY or len(SECRET_KEY) < 32 or SECRET_KEY == "temporary-college-erp-showcase"):
+DEMO_PASSWORD = os.environ.get("ERP_DEMO_PASSWORD", "")
+if DEMO_MODE and len(DEMO_PASSWORD) < 12:
+    raise RuntimeError("Demo mode requires ERP_DEMO_PASSWORD of at least 12 characters, configured securely at runtime.")
+if not DEMO_MODE and (not SECRET_KEY or len(SECRET_KEY) < 32):
     raise RuntimeError("Production requires a unique SECRET_KEY of at least 32 characters.")
 if not DEMO_MODE and (not os.environ.get("DATABASE_PATH") or not os.environ.get("UPLOAD_DIR")):
     raise RuntimeError("Production requires explicit persistent DATABASE_PATH and UPLOAD_DIR.")
@@ -47,7 +51,7 @@ if not DEMO_MODE and (not os.environ.get("DATABASE_PATH") or not os.environ.get(
 app = Flask(__name__)
 app.secret_key = SECRET_KEY or secrets.token_hex(32)
 app.config.update(MAX_CONTENT_LENGTH=10 * 1024 * 1024, SESSION_COOKIE_HTTPONLY=True,
-                  SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=not DEMO_MODE,
+                  SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=not DEMO_MODE or os.environ.get("ERP_COOKIE_SECURE") == "1",
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
 
 USERS = {
@@ -78,16 +82,54 @@ ALLOWED_PRIORITY = {"Low", "Medium", "High", "Urgent"}
 MANAGEMENT_CATEGORIES = ["Equipment", "IT", "Maintenance", "Infrastructure", "Safety", "Other"]
 
 
+
+ROLE_MODULES = {
+    "Dean": {"complaints","inventory","pio","workflow","assets","stock","purchases","budgets","documents","insights","search","governance"},
+    "HOD": {"complaints","inventory","workflow","assets","stock","purchases","budgets","documents","insights","search"},
+    "PIO": {"pio","workflow","assets","documents","insights","search"},
+    "Management": {"complaints","inventory","workflow","assets","stock","purchases","documents","insights","search"},
+}
+KIND_MODULE = {"complaints":"complaints","inventory":"inventory","pio":"pio","pio_reports":"pio","pio-reports":"pio"}
+
+def account_from_row(row):
+    if not row or not row["active"]:
+        return None
+    data = dict(row)
+    modules = ROLE_MODULES[data["role"]]
+    restricted = json.loads(data["modules"]) if data["modules"] is not None else list(modules)
+    return {"name":data["name"],"role":data["role"],"department":data["department"],"management_category":data["management_category"],"modules":sorted(modules.intersection(restricted) if data["role"]!="Dean" else modules),"account_version":data["version"]}
+
+def get_account(username, connection=None):
+    if not username:
+        return None
+    if connection is None:
+        with db() as conn:
+            return get_account(username,conn)
+    return account_from_row(connection.execute("SELECT * FROM accounts WHERE username=?",(username,)).fetchone())
+
+def all_accounts(connection):
+    return {row["username"]:acct for row in connection.execute("SELECT * FROM accounts WHERE active=1") if (acct:=account_from_row(row))}
+
+def permitted(module, identity=None):
+    identity = session if identity is None else identity
+    return module in identity.get("modules", ROLE_MODULES.get(identity.get("role"),set()))
+
+def auth_stamp(password_row, user):
+    return hashlib.sha256(((password_row["password_hash"] if password_row else hashlib.sha256(DEMO_PASSWORD.encode()).hexdigest())+":"+str(user["account_version"])).encode()).hexdigest()
+
+
 def db():
     connection = sqlite3.connect(DATABASE, timeout=15)
     connection.execute("PRAGMA busy_timeout=15000")
     connection.row_factory = sqlite3.Row
+    connection.create_function("erp_actor",0,lambda: session.get("username","system") if has_request_context() else "system")
     return connection
 
 
 def init_db():
     with db() as connection:
         connection.executescript("""
+        CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, department TEXT, management_category TEXT, active INTEGER NOT NULL DEFAULT 1, modules TEXT, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS user_passwords (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS notification_outbox (
@@ -122,6 +164,8 @@ def init_db():
           in_app INTEGER DEFAULT 1, email_enabled INTEGER DEFAULT 0, sms_enabled INTEGER DEFAULT 0
         );
         """)
+        for username, user in USERS.items():
+            connection.execute("INSERT OR IGNORE INTO accounts(username,name,role,department,management_category) VALUES (?,?,?,?,?)",(username,user["name"],user["role"],user.get("department"),user.get("management_category")))
         for table in ("complaints", "inventory", "pio_reports"):
             columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
             if "created_by" not in columns:
@@ -214,18 +258,25 @@ def security_headers(response):
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if session.get("username") not in USERS or session.get("auth_version") != 2:
+        user = get_account(session.get("username"))
+        if not user or session.get("auth_version") != 2:
             session.clear()
             if request.path.startswith("/api/"):
                 return jsonify(error="Sign in again."), 401
             return redirect(url_for("login"))
         with db() as connection:
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (session["username"],)).fetchone()
-        stamp = hashlib.sha256((row["password_hash"] if row else "demo").encode()).hexdigest()
+        stamp = auth_stamp(row,user)
         if not secrets.compare_digest(session.get("auth_stamp", ""), stamp) or (not row and not DEMO_MODE):
             session.clear()
             return (jsonify(error="Sign in again."), 401) if request.path.startswith("/api/") else redirect(url_for("login"))
-        session.update(USERS[session["username"]])
+        session.update(user)
+        # Feature flags can only restrict, never broaden, role permissions.
+        kind = (request.view_args or {}).get("kind", "")
+        endpoint_modules = {"create_complaint":"complaints","create_inventory":"inventory","create_pio_report":"pio"}
+        module = endpoint_modules.get(request.endpoint) or (KIND_MODULE.get(kind) if request.endpoint in {"get_record","update_record","delete_record"} else None)
+        if module and not permitted(module):
+            return (jsonify(error="Record not available."),404) if request.endpoint == "get_record" else (jsonify(error="Module access disabled."),403)
         return view(*args, **kwargs)
     return wrapped
 
@@ -233,6 +284,8 @@ def login_required(view):
 def may_view(record, table, identity=None):
     identity = session if identity is None else identity
     role = identity.get("role")
+    if not permitted(KIND_MODULE.get(table,table),identity):
+        return False
     if role == "Dean":
         return True
     if table == "pio_reports":
@@ -256,6 +309,8 @@ def record_for_user(row):
 
 
 def visible_rows(table, archived=False):
+    if not permitted(KIND_MODULE.get(table,table)):
+        return []
     department = session.get("department")
     query, params = f"SELECT * FROM {table} WHERE archived = ?", (1 if archived else 0,)
     if session.get("role") not in {"Dean", "HOD", "Management"}:
@@ -272,7 +327,7 @@ def visible_rows(table, archived=False):
 
 
 def visible_pio_reports(archived=False):
-    if session.get("role") not in {"Dean", "PIO"}:
+    if not permitted("pio") or session.get("role") not in {"Dean", "PIO"}:
         return []
     query, params = "SELECT * FROM pio_reports WHERE archived=?", (int(archived),)
     if session.get("role") == "PIO":
@@ -288,25 +343,44 @@ def notification_preferences(connection, username):
     return dict(row) if row else {"email": "", "mobile": "", "in_app": 1, "email_enabled": 0, "sms_enabled": 0}
 
 
+def notification_allowed(connection, row, identity):
+    if not identity:
+        return False
+    kind = row["record_type"]
+    if not kind or not row["record_id"]:
+        return True
+    table = {"complaints":"complaints","inventory":"inventory","pio":"pio_reports"}.get(kind)
+    if table:
+        record = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row["record_id"],)).fetchone()
+        return bool(record and may_view(record, table, identity))
+    from advanced import OPS, operation_scope
+    if kind in OPS:
+        record = connection.execute(f"SELECT * FROM {OPS[kind]} WHERE id=?", (row["record_id"],)).fetchone()
+        return bool(record and operation_scope(record, kind, identity))
+    return False
+
+
 def visible_notifications():
     username = session.get("username", "")
     with db() as connection:
         if not notification_preferences(connection, username)["in_app"]:
             return []
         return [dict(row) for row in connection.execute(
-            "SELECT * FROM notifications WHERE username = ? ORDER BY rowid DESC LIMIT 30",
-            (username,),
-        )]
+            "SELECT * FROM notifications WHERE username = ? ORDER BY rowid DESC", (username,)
+        ) if notification_allowed(connection,row,session)][:30]
 
 
 def unread_count():
     with db() as connection:
         if not notification_preferences(connection, session["username"])["in_app"]:
             return 0
-        return connection.execute("SELECT COUNT(*) FROM notifications WHERE username=? AND is_read=0", (session["username"],)).fetchone()[0]
+        return sum(notification_allowed(connection,row,session) for row in connection.execute(
+            "SELECT * FROM notifications WHERE username=? AND is_read=0", (session["username"],)))
 
 
 def add_notification(connection, username, message, record_type="", record_id="", event_type="update"):
+    if not get_account(username,connection):
+        return
     prefs = notification_preferences(connection, username)
     if prefs["in_app"]:
         connection.execute(
@@ -371,11 +445,7 @@ def process_outbox():
         with db() as connection:
             claimed = connection.execute("UPDATE notification_outbox SET next_attempt=? WHERE id=? AND delivered_at IS NULL AND next_attempt<=?", (now+300, row["id"], now)).rowcount
             prefs = notification_preferences(connection, row["username"])
-            table = {"complaints":"complaints","inventory":"inventory","pio":"pio_reports"}.get(row["record_type"])
-            allowed = True
-            if table and row["record_id"]:
-                record = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row["record_id"],)).fetchone()
-                allowed = bool(record and may_view(record, table, USERS.get(row["username"], {})))
+            allowed = notification_allowed(connection,row,get_account(row["username"],connection))
         if not claimed:
             continue
         channel = row["channel"]
@@ -408,7 +478,7 @@ def backup_snapshot(destination):
             try:
                 source.backup(snapshot)
                 files = set()
-                for table in ("complaints", "inventory"):
+                for table in ("complaints", "inventory", "record_comments", "erp_documents"):
                     files.update(row[0] for row in snapshot.execute(f"SELECT attachment FROM {table} WHERE attachment != ''"))
             finally:
                 snapshot.close()
@@ -443,6 +513,8 @@ def run_jobs(loop):
     while True:
         try:
             schedule_due_reminders()
+            from advanced import run_advanced_jobs
+            run_advanced_jobs()
             process_outbox()
             backup_if_due()
         except Exception:
@@ -462,31 +534,21 @@ def backup(destination):
 
 
 def management_username(category):
-    for username, user in USERS.items():
-        if user.get("management_category") == category:
-            return username
-    return ""
-
+    with db() as conn:
+        return next((name for name,user in all_accounts(conn).items() if user.get("management_category")==category),"")
 
 def notify_related(connection, department, message, category="", actor="", record_type="", record_id="", event_type="update"):
-    """Notify the Dean, affected HOD/PIO and category management, excluding the sender."""
-    recipients = {"dean"}
-    department_account = department_username(department)
-    if department_account:
-        recipients.add(department_account)
-    management_account = management_username(category)
-    if management_account:
-        recipients.add(management_account)
-    recipients.discard(actor)
-    for username in recipients:
-        add_notification(connection, username, message, record_type, record_id, event_type)
-
+    table={"complaints":"complaints","inventory":"inventory","pio":"pio_reports"}.get(record_type)
+    record={"department":department,"category":category}
+    for username,user in all_accounts(connection).items():
+        if username==actor:
+            continue
+        if table and may_view(record,table,user):
+            add_notification(connection,username,message,record_type,record_id,event_type)
 
 def department_username(department):
-    for username, user in USERS.items():
-        if department and user.get("department") == department:
-            return username
-    return ""
+    with db() as conn:
+        return next((name for name,user in all_accounts(conn).items() if department and user.get("department")==department),"")
 
 
 def save_pdf(file):
@@ -530,7 +592,7 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
-        user = USERS.get(username)
+        user = get_account(username)
         now = int(time.time())
         keys = ("user:" + username[:100], "ip:" + (request.remote_addr or "unknown"))
         with db() as connection:
@@ -540,14 +602,18 @@ def login():
                 flash("Too many sign-in attempts. Try again in 15 minutes.", "error")
                 return render_template("login.html", demo_mode=DEMO_MODE), 429
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (username,)).fetchone()
-            valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and secrets.compare_digest(password, "1234"))))
+            valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and username in USERS and secrets.compare_digest(password, DEMO_PASSWORD))))
+            if valid:
+                from advanced import verify_login_totp
+                valid = verify_login_totp(connection,username,request.form.get("otp",""))
             if valid:
                 connection.execute("DELETE FROM login_attempts WHERE key=?", (keys[0],))
+                asset_link = session.get("pending_asset")
                 session.clear()
-                session.update(username=username, auth_version=2, auth_stamp=hashlib.sha256((row["password_hash"] if row else "demo").encode()).hexdigest(), **user)
+                session.update(username=username, auth_version=2, auth_stamp=auth_stamp(row,user), **user)
                 session.permanent = True
                 csrf_token()
-                return redirect(url_for("dashboard"))
+                return redirect(url_for("dashboard",asset=asset_link) if asset_link else url_for("dashboard"))
             for key in keys:
                 connection.execute("INSERT INTO login_attempts VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET failures=failures+1", (key, 1, now))
         flash("Invalid username or password.", "error")
@@ -558,8 +624,8 @@ def login():
 @click.argument("username")
 def set_password(username):
     """Set or rotate an individual password without exposing it in shell history."""
-    if username not in USERS:
-        raise click.ClickException("Unknown account.")
+    if not get_account(username):
+        raise click.ClickException("Unknown or inactive account.")
     password = click.prompt("New password", hide_input=True, confirmation_prompt=True)
     if len(password) < 12:
         raise click.ClickException("Use at least 12 characters.")
@@ -570,10 +636,28 @@ def set_password(username):
 
 
 
+@app.cli.command("reset-2fa")
+@click.argument("username")
+def reset_two_factor(username):
+    """Recover an account's authenticator through the trusted hosting console."""
+    if not get_account(username):
+        raise click.ClickException("Unknown or inactive account.")
+    if not click.confirm("Remove the authenticator and invalidate all sessions?"):
+        return
+    with db() as connection:
+        connection.execute("DELETE FROM account_totp WHERE username=?", (username,))
+        connection.execute("UPDATE accounts SET version=version+1 WHERE username=?", (username,))
+        from advanced import audit
+        audit(connection,"account",username,"2fa_console_reset",actor="console")
+    click.echo("Authenticator reset.")
+
+
 @app.get("/dashboard")
 @login_required
 def dashboard():
     schedule_due_reminders()
+    from advanced import run_advanced_jobs
+    run_advanced_jobs()
     notifications = visible_notifications()
     with db() as connection:
         preferences = notification_preferences(connection, session["username"])
@@ -588,7 +672,7 @@ def dashboard():
                            pio_reports=visible_pio_reports(), archived_pio=visible_pio_reports(True), notifications=notifications,
                            unread_notifications=unread_count(),
                            departments=DEPARTMENTS, pio_departments=PIO_DEPARTMENTS,
-                           pio_categories=PIO_CATEGORIES, user=session, notification_preferences=preferences)
+                           pio_categories=PIO_CATEGORIES, user=session, notification_preferences=preferences, permitted=permitted)
 
 
 def dean_required():
@@ -641,6 +725,8 @@ def mark_notifications_read():
 @login_required
 def notification_feed():
     schedule_due_reminders()
+    from advanced import run_advanced_jobs
+    run_advanced_jobs()
     notifications = visible_notifications()
     return jsonify(
         notifications=notifications,
@@ -995,6 +1081,9 @@ def update_record(kind, item_id):
         if not may_view(record, table) or not may_edit(record):
             return jsonify(error="Only the creator of this entry or the Dean can edit it."), 403
         dean = session.get("role") == "Dean"
+        wf=connection.execute("SELECT stage FROM work_items WHERE kind=? AND record_id=?",("pio" if table=="pio_reports" else table,item_id)).fetchone()
+        if wf and wf["stage"] not in ("Closed","Rejected") and ((dean and data.get("status",record["status"])!=record["status"]) or data.get("category",record["category"])!=record["category"]):
+            return jsonify(error="Use the workflow actions to change an active task's status or routing."),409
         try:
             if table == "pio_reports":
                 category, report_type, title, details, report_date, reminder_date, recipient = validated_pio(data, record)
@@ -1053,6 +1142,8 @@ def delete_record(kind, item_id):
             return jsonify(error="Only the creator of this entry or the Dean can delete it."), 403
         if record["archived"]:
             return jsonify(error="This record is already archived."), 409
+        if connection.execute("SELECT 1 FROM work_items WHERE kind=? AND record_id=? AND stage NOT IN ('Closed','Rejected')",("pio" if table=="pio_reports" else table,item_id)).fetchone():
+            return jsonify(error="Close or reject the active workflow first."),409
         archived_at = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d/%m/%Y, %I:%M %p")
         connection.execute(f"UPDATE {table} SET archived=1,archive_reason='Deleted',archived_at=? WHERE id=?", (archived_at, item_id))
         notify_related(connection, record["department"], f"{item_id} moved to Archives by {session.get('name', session['username'])}", record["category"], session["username"], "pio" if table == "pio_reports" else table, item_id, "deleted")
@@ -1077,6 +1168,8 @@ def logout():
 
 
 init_db()
+from advanced import register_advanced
+register_advanced(sys.modules[__name__])
 
 if __name__ == "__main__":
     app.run(debug=False, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

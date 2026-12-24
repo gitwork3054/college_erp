@@ -1,10 +1,10 @@
-import os,sys,tempfile,io,json,re
+import os,sys,tempfile,io,json,re,secrets
 from pathlib import Path
 from datetime import date
 from html.parser import HTMLParser
 sys.path.insert(0,os.getcwd())
 d=tempfile.TemporaryDirectory()
-os.environ.update(DATABASE_PATH=d.name+'/test.sqlite',UPLOAD_DIR=d.name+'/uploads',SECRET_KEY='local-test-only',ERP_DEMO_MODE='1')
+os.environ.update(DATABASE_PATH=d.name+'/test.sqlite',UPLOAD_DIR=d.name+'/uploads',SECRET_KEY=secrets.token_hex(32),ERP_DEMO_MODE='1',ERP_DEMO_PASSWORD=secrets.token_urlsafe(24))
 import app as a
 from reportlab.pdfgen import canvas
 from pypdf import PdfReader
@@ -39,9 +39,9 @@ check('Anonymous dashboard denied',guest.get('/dashboard').status_code==302)
 check('Bad credential denied',guest.post('/',data={'username':'dean','password':'wrong'}).status_code==200 and guest.get('/dashboard').status_code==302)
 check('Health',guest.get('/health').json=={'status':'ok'})
 for u,c in users.items():
- user=a.USERS[u]; r=c.post('/',data={'username':u,'password':'1234'}); p=records(c)
+ user=a.USERS[u]; r=c.post('/',data={'username':u,'password':os.environ['ERP_DEMO_PASSWORD']}); p=records(c)
  check(u+' login & dashboard',r.status_code==302 and c.get('/dashboard').status_code==200)
- expected={'overview','reports','settings','notifications','archives'}
+ expected={'overview','reports','settings','notifications','archives','advanced'}
  if user['role']!='PIO':expected|={'complaints','inventory'}
  if user['role'] in ('Dean','PIO'):expected.add('pio-reports')
  if user['role']=='Dean':expected.add('departments')
