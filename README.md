@@ -29,29 +29,18 @@ This is a separate browser-compatible showcase of the College ERP desktop applic
 - Sender-excluded routing to the Dean and relevant IT/Infrastructure/other management team
 - PDF or CSV format selection for complaint, inventory and PIO downloads
 
-## Demo accounts
+## Demo access
 
-- Dean: `dean` / `1234`
-- Anatomy HOD: `hod_anatomy` / `1234`
-- Physiology HOD: `hod_physiology` / `1234`
-- Biochemistry HOD: `hod_biochemistry` / `1234`
-- Pathology HOD: `hod_pathology` / `1234`
-- Microbiology HOD: `hod_microbiology` / `1234`
-- Pharmacology HOD: `hod_pharmacology` / `1234`
-- Civil PIO: `pio_civil` / `1234`
-- Electrical PIO: `pio_electrical` / `1234`
-- IT Management: `manager_it` / `1234`
-- Infrastructure Management: `manager_infrastructure` / `1234`
-- Equipment Management: `manager_equipment` / `1234`
-- Maintenance Management: `manager_maintenance` / `1234`
-- Safety Management: `manager_safety` / `1234`
+All demo account usernames are available from the role selector on the demo login screen. Demo access requires a runtime-configured password (`ERP_DEMO_PASSWORD`, at least 12 characters), which is never included in the repository or autofilled. For operational use, disable demo mode and provision individual passwords as described in PRODUCTION.md.
 
-## Test locally
+## Test locally (demo only)
 
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+$env:ERP_DEMO_MODE="1"
+$env:ERP_DEMO_PASSWORD = Read-Host "Enter a strong demo password (12+ characters)" -MaskInput
 python app.py
 ```
 
@@ -91,3 +80,11 @@ Original backend and permissions retained. Complaint, inventory, PIO, notificati
 ## Creator permissions
 
 New complaints and inventory requests store the authenticated username in created_by; PIO reports already record it. All changes are enforced server-side: only the creator or Dean can edit or archive an entry. Users in the same department gain no edit permission merely from department membership. Legacy records with no recorded creator are Dean-only. Archive content edits preserve archive status and timestamps. The Dean retains status/remarks control. PIO entries support their own native detail/edit dialog and archive table.
+
+## Production readiness
+
+See [PRODUCTION.md](PRODUCTION.md) for the separate production configuration, individual password provisioning, persistent storage, notification worker and backup setup. This free showcase is demo-only.
+
+## Phased advanced ERP workspace
+
+See [ADVANCED.md](ADVANCED.md) for the new approvals and collaboration, account governance and 2FA, assets, stock, purchasing, budgets, documents, scoped insights, PWA and role-permission matrix. The compact Workspace area keeps the existing sidebar uncluttered. Use the three isolated automated regression suites before release.
