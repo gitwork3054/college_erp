@@ -49,7 +49,7 @@
       {% if demo_mode %}<details class="demo-hint">
         <summary>DEMO ACCESS</summary>
         <div class="chips">
-          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIO','pio_civil'),('Electrical PIO','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" title="{{ user }}">{{ label }}</button>{% endfor %}
+          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIU','pio_civil'),('Electrical PIU','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" title="{{ user }}">{{ label }}</button>{% endfor %}
         </div>
         <div>Tap a role to autofill the username. Enter the demo password provided by the administrator.</div>
       </details>{% endif %}

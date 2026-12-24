@@ -56,3 +56,12 @@ python tests/advanced_regression.py
 ```
 
 See [PRODUCTION.md](PRODUCTION.md) before live adoption. Deploy to a staging instance with a copy of the current database, verify migration/restore, configure real notifications and stable persistent storage, provision individual passwords, enable 2FA and obtain college acceptance. The existing production worker also runs deadline escalation, maintenance and stock alerts and Monday summaries. No separate external scheduler is necessary if that worker is running.
+
+## College revision — December 2026
+- Department catalogue now includes Accounts, Program, Girls Hostel, Boys Hostel, Administration, Student Section, PA to Dean, Skill Lab and Store. Dean creates individual department-scoped staff accounts through Administration; no additional shared demo passwords or automatic elevated accounts are created.
+- Complaint content can be edited by HODs in their own department; archive/delete remains creator-or-Dean, status and assignment remain governed by workflow permissions.
+- Inventory request UI is presented as Demands. Records and stock history are retained. Demand estimates use integer paise. PIU is the display name for Project Implementation Unit; stored PIO role, IDs, username and routes remain compatible.
+- Per-user, per-module server-side drafts contain form fields only, not uploaded PDFs or authorization PINs. Reattach files when submitting. HODs can enroll a separate six-digit PIN using their current password. Once enrolled, sending complaints, demands and condemnations and verifying/returning work requires the PIN; five invalid attempts temporarily lock PIN verification.
+- Role-scoped print preview supports college letterhead, plain paper and preprinted stationery. Weekly, custom and department-wide reporting; existing Dean CSV export remains available. Printed complaint and demand forms omit their record number, and display the physical-copy instruction.
+- Condemnation requests are submitted by department staff and approved/rejected by Dean. They do not automatically dispose of stock.
+- Existing logo retained pending official assets. Store superadmin powers are not granted without a confirmed permission matrix. Separate Visual Per. billing/GST notes not implemented as part of the college ERP without confirmation.

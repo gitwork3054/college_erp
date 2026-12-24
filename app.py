@@ -71,11 +71,11 @@ USERS = {
     "manager_other": {"role": "Management", "department": None, "management_category": "Other", "name": "General Management"},
     "manager_safety": {"role": "Management", "department": None, "management_category": "Safety", "name": "Safety Management"},
 }
-DEPARTMENTS = ["Anatomy", "Physiology", "Biochemistry", "Pathology", "Microbiology", "Pharmacology"]
+DEPARTMENTS = ["Anatomy", "Physiology", "Biochemistry", "Pathology", "Microbiology", "Pharmacology", "Accounts", "Program", "Girls Hostel", "Boys Hostel", "Administration", "Student Section", "PA to Dean", "Skill Lab", "Store"]
 PIO_DEPARTMENTS = ["Civil", "Electrical"]
 PIO_CATEGORIES = {
-    "Civil": ["Pipe", "Flooring", "Civil Work"],
-    "Electrical": ["Fan", "Plug", "Switchboard"],
+    "Civil": ["Pipe", "Flooring", "Civil Work", "Infrastructure", "Safety", "Other"],
+    "Electrical": ["Fan", "Plug", "Switchboard", "Infrastructure", "Safety", "Other"],
 }
 ALLOWED_STATUS = {"Pending", "Received", "Under Review", "Approved", "Rejected", "Resolved", "Completed"}
 ALLOWED_PRIORITY = {"Low", "Medium", "High", "Urgent"}
@@ -176,6 +176,12 @@ def init_db():
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN archive_reason TEXT DEFAULT ''")
             if "archived_at" not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN archived_at TEXT DEFAULT ''")
+            if table == "pio_reports" and "attachment" not in columns:
+                connection.execute("ALTER TABLE pio_reports ADD COLUMN attachment TEXT DEFAULT ''")
+            if table == "complaints" and "issue_type" not in columns:
+                connection.execute("ALTER TABLE complaints ADD COLUMN issue_type TEXT DEFAULT 'Other'")
+            if table == "inventory" and "estimated_unit_cost" not in columns:
+                connection.execute("ALTER TABLE inventory ADD COLUMN estimated_unit_cost INTEGER DEFAULT 0")
             if table == "inventory" and "category" not in columns:
                 connection.execute("ALTER TABLE inventory ADD COLUMN category TEXT DEFAULT 'Other'")
         notification_columns = {row[1] for row in connection.execute("PRAGMA table_info(notifications)")}
@@ -298,13 +304,15 @@ def may_view(record, table, identity=None):
 
 
 def may_edit(record):
-    return session.get("role") == "Dean" or bool(record["created_by"] and record["created_by"] == session.get("username"))
+    return session.get("role") == "Dean" or bool(record["created_by"] and record["created_by"] == session.get("username")) or (
+        "subject" in record.keys() and session.get("role") == "HOD" and record["department"] == session.get("department"))
+
 
 
 def record_for_user(row):
     result = dict(row)
     result["can_edit"] = may_edit(row)
-    result["can_delete"] = result["can_edit"] and not result.get("archived", 0)
+    result["can_delete"] = (session.get("role") == "Dean" or row["created_by"] == session.get("username")) and not result.get("archived", 0)
     return result
 
 
@@ -702,15 +710,19 @@ def create_pio_report():
             reminder_date = date.fromisoformat(reminder_date).isoformat()
     except ValueError:
         return jsonify(error="Enter valid report and reminder dates."), 400
+    try:
+        attachment = save_pdf(request.files.get("attachment"))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         report_id = next_id(connection, "pio_reports", "PIO", 1000)
         connection.execute(
-            "INSERT INTO pio_reports (id,department,category,report_type,title,details,status,report_date,reminder_date,recipient,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (report_id, department, category, report_type, title, details, "Pending" if report_type == "Demand" else "Scheduled", report_date, reminder_date, recipient, session["username"]),
+            "INSERT INTO pio_reports (id,department,category,report_type,title,details,status,report_date,reminder_date,recipient,created_by,attachment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (report_id, department, category, report_type, title, details, "Pending" if report_type == "Demand" else "Scheduled", report_date, reminder_date, recipient, session["username"], attachment),
         )
         notify_related(connection, department, f"New {report_type} report {report_id} from {department} PIO", category, session["username"], "pio", report_id, "new")
-    return jsonify(ok=True, message="PIO report submitted successfully.")
+    return jsonify(ok=True, id=report_id, message="PIU report submitted successfully.")
 
 
 @app.post("/api/notifications/read")
@@ -813,7 +825,7 @@ def filtered_pio_reports(args):
 def requested_date_range(args):
     period = args.get("period", "").strip()
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    if period in {"15", "30", "60"}:
+    if period in {"7", "15", "30", "60"}:
         return today - timedelta(days=int(period) - 1), today
     if period not in {"", "custom"}:
         raise ValueError("Select a valid report duration.")
@@ -957,6 +969,11 @@ def download_report():
                        ("item", "Item"), ("quantity", "Quantity"), ("priority", "Priority"),
                        ("status", "Status"), ("date", "Date")]
 
+    department = request.args.get("department", "").strip()
+    if department:
+        if department not in DEPARTMENTS + PIO_DEPARTMENTS:
+            raise ValueError("Invalid department")
+        records = [row for row in records if row["department"] == department]
     timestamp = datetime.now(ZoneInfo("Asia/Kolkata"))
     base_name = f"{dataset}_report_{timestamp.strftime('%Y%m%d_%H%M')}"
     if output_format == "csv":
@@ -996,7 +1013,7 @@ def download_report():
     story.extend([table, Spacer(1, 8*mm), Paragraph("Authorized by: College Dean", styles["BodyText"])])
     document.build(story)
     return Response(buffer.getvalue(), mimetype="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{base_name}.pdf"', "Cache-Control": "no-store"})
+                    headers={"Content-Disposition": f'{"inline" if request.args.get("preview")=="1" else "attachment"}; filename="{base_name}.pdf"', "Cache-Control": "no-store"})
 
 
 @app.post("/api/complaints")
@@ -1004,6 +1021,10 @@ def download_report():
 def create_complaint():
     if session.get("role") not in {"Dean", "HOD"}:
         return jsonify(error="You cannot create complaints."), 403
+    from college_revision import verify_pin
+    with db() as pin_conn:
+        if not verify_pin(sys.modules[__name__], pin_conn, request.form.get("pin")):
+            return jsonify(error="HOD PIN invalid or temporarily locked."), 403
     try:
         department = session.get("department") or request.form.get("department")
         subject, description = request.form.get("subject", "").strip(), request.form.get("description", "").strip()
@@ -1017,8 +1038,10 @@ def create_complaint():
             connection.execute("INSERT INTO complaints (id,department,category,subject,priority,status,date,description,remarks,attachment,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                (item_id, department, category, subject, priority, "Pending",
                                 datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d/%m/%Y"), description, "", attachment, session["username"]))
+            issue_type = request.form.get("issue_type", "Other").strip()[:100] or "Other"
+            connection.execute("UPDATE complaints SET issue_type=? WHERE id=?", (issue_type,item_id))
             notify_related(connection, department, f"New complaint {item_id} submitted by {department}", category, session["username"], "complaints", item_id, "new")
-        return jsonify(ok=True, message="Complaint created successfully.")
+        return jsonify(ok=True, id=item_id, message="Complaint created successfully.")
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
@@ -1028,6 +1051,10 @@ def create_complaint():
 def create_inventory():
     if session.get("role") not in {"Dean", "HOD"}:
         return jsonify(error="You cannot create inventory requests."), 403
+    from college_revision import verify_pin
+    with db() as pin_conn:
+        if not verify_pin(sys.modules[__name__], pin_conn, request.form.get("pin")):
+            return jsonify(error="HOD PIN invalid or temporarily locked."), 403
     try:
         department = session.get("department") or request.form.get("department")
         item, reason = request.form.get("item", "").strip(), request.form.get("reason", "").strip()
@@ -1035,6 +1062,10 @@ def create_inventory():
         priority, quantity = request.form.get("priority", "Medium"), int(request.form.get("quantity", "0"))
         if department not in DEPARTMENTS or category not in MANAGEMENT_CATEGORIES or not item or not reason or quantity < 1 or priority not in ALLOWED_PRIORITY:
             return jsonify(error="Complete all required fields."), 400
+        from decimal import Decimal
+        cost = Decimal(request.form.get("estimated_unit_cost") or "0")
+        if not cost.is_finite() or cost < 0 or cost > 100000000 or cost.as_tuple().exponent < -2:
+            return jsonify(error="Enter a valid estimated unit cost."), 400
         attachment = save_pdf(request.files.get("attachment"))
         with db() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1042,9 +1073,10 @@ def create_inventory():
             connection.execute("INSERT INTO inventory (id,department,category,item,quantity,priority,status,date,reason,remarks,attachment,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                                (item_id, department, category, item, quantity, priority, "Pending",
                                 datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d/%m/%Y"), reason, "", attachment, session["username"]))
-            notify_related(connection, department, f"New inventory request {item_id} submitted by {department}", category, session["username"], "inventory", item_id, "new")
-        return jsonify(ok=True, message="Inventory request created successfully.")
-    except (ValueError, TypeError) as error:
+            connection.execute("UPDATE inventory SET estimated_unit_cost=? WHERE id=?", (int(cost*100),item_id))
+            notify_related(connection, department, f"New demand {item_id} submitted by {department}", category, session["username"], "inventory", item_id, "new")
+        return jsonify(ok=True, id=item_id, message="Demand created successfully.")
+    except (ValueError, TypeError, ArithmeticError) as error:
         return jsonify(error=str(error) if str(error) else "Invalid form values."), 400
 
 
@@ -1098,14 +1130,21 @@ def update_record(kind, item_id):
                     description = str(data.get("description", record["description"])).strip()
                     if not subject or not description:
                         raise ValueError("Subject and description are required.")
-                    connection.execute("UPDATE complaints SET subject=?,category=?,priority=?,description=? WHERE id=?", (subject, category, priority, description, item_id))
+                    connection.execute("UPDATE complaints SET subject=?,category=?,priority=?,description=?,issue_type=? WHERE id=?", (subject, category, priority, description, str(data.get("issue_type",record["issue_type"]))[:100], item_id))
                 else:
                     item = str(data.get("item", record["item"])).strip()
                     reason = str(data.get("reason", record["reason"])).strip()
                     quantity = int(data.get("quantity", record["quantity"]))
                     if not item or not reason or quantity < 1:
                         raise ValueError("Item, quantity and reason are required.")
-                    connection.execute("UPDATE inventory SET item=?,category=?,quantity=?,priority=?,reason=? WHERE id=?", (item, category, quantity, priority, reason, item_id))
+                    from decimal import Decimal, InvalidOperation
+                    try:
+                        cost = Decimal(str(data.get("estimated_unit_cost",record["estimated_unit_cost"]/100)))
+                    except InvalidOperation:
+                        raise ValueError("Invalid cost.")
+                    if not cost.is_finite() or cost < 0 or cost > 100000000 or cost.as_tuple().exponent < -2:
+                        raise ValueError("Invalid cost.")
+                    connection.execute("UPDATE inventory SET item=?,category=?,quantity=?,priority=?,reason=?,estimated_unit_cost=? WHERE id=?", (item, category, quantity, priority, reason, int(cost*100), item_id))
             status = data.get("status", record["status"]) if dean else record["status"]
             allowed = ALLOWED_STATUS | ({"Scheduled"} if table == "pio_reports" else set())
             if status not in allowed:
@@ -1138,7 +1177,7 @@ def delete_record(kind, item_id):
         record = connection.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone()
         if not record:
             return jsonify(error="Record not found."), 404
-        if not may_view(record, table) or not may_edit(record):
+        if not may_view(record, table) or not (session.get("role") == "Dean" or record["created_by"] == session.get("username")):
             return jsonify(error="Only the creator of this entry or the Dean can delete it."), 403
         if record["archived"]:
             return jsonify(error="This record is already archived."), 409
@@ -1154,7 +1193,7 @@ def delete_record(kind, item_id):
 @login_required
 def attachment(filename):
     with db() as connection:
-        for table in ("complaints", "inventory"):
+        for table in ("complaints", "inventory", "pio_reports"):
             row = connection.execute(f"SELECT * FROM {table} WHERE attachment=?", (filename,)).fetchone()
             if row and may_view(row, table):
                 return send_from_directory(UPLOAD_DIR, filename, as_attachment=True, mimetype="application/pdf")
@@ -1170,6 +1209,8 @@ def logout():
 init_db()
 from advanced import register_advanced
 register_advanced(sys.modules[__name__])
+from college_revision import register_revision
+register_revision(sys.modules[__name__])
 
 if __name__ == "__main__":
     app.run(debug=False, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

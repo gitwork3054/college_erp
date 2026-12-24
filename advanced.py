@@ -242,6 +242,11 @@ def change_work():
     if any(not isinstance(x,dict) or not isinstance(x.get("kind"),str) or not isinstance(x.get("id"),str) for x in items): fail("Invalid selection.")
     keys={(x["kind"],x["id"]) for x in items}
     if len(keys)!=len(items): fail("Duplicate selection.")
+    if session["role"]=="HOD" and data.get("action") in ("verify","return"):
+        from college_revision import verify_pin
+        with erp.db() as conn:
+            allowed=verify_pin(erp,conn,data.get("pin"))
+        if not allowed: fail("HOD PIN invalid or temporarily locked.",403)
     with write() as conn:
         result=[transition(conn,x["kind"],x["id"],data.get("action"),data) for x in items]
     return jsonify(ok=True,items=result)
@@ -501,6 +506,11 @@ def asset_link(id):
 def raise_asset_issue(id):
     if not erp.permitted("complaints") or session["role"] not in ("Dean","HOD"): fail("Only Dean or HOD can raise complaints.",403)
     data=payload()
+    if session["role"]=="HOD":
+        from college_revision import verify_pin
+        with erp.db() as conn:
+            allowed=verify_pin(erp,conn,data.get("pin"))
+        if not allowed: fail("HOD PIN invalid or temporarily locked.",403)
     with write() as conn:
         r=operation_record(conn,"assets",id)
         if r["department"] not in erp.DEPARTMENTS: fail("Use PIO reporting for Civil/Electrical assets.")
@@ -765,6 +775,8 @@ def register_advanced(core):
             cols=[r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
             def obj(prefix):return "json_object("+",".join(f"'{col}',{prefix}.{col}" for col in cols)+")"
             conn.executescript(f"""
+            DROP TRIGGER IF EXISTS audit_{table}_insert;
+            DROP TRIGGER IF EXISTS audit_{table}_update;
             CREATE TRIGGER IF NOT EXISTS audit_{table}_insert AFTER INSERT ON {table} BEGIN
             INSERT INTO audit_events(actor,entity,record_id,action,after_json,created_at) VALUES(erp_actor(),'{kind}',NEW.id,'create',{obj('NEW')},datetime('now','+5 hours','+30 minutes')); END;
             CREATE TRIGGER IF NOT EXISTS audit_{table}_update AFTER UPDATE ON {table} WHEN {obj('OLD')} != {obj('NEW')} BEGIN
