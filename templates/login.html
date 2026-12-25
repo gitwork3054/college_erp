@@ -39,9 +39,9 @@
       {% if demo_mode %}<details class="demo-hint">
         <summary>DEMO ACCESS</summary>
         <div class="chips"><button type="button" id="public-demo-fill" class="chip">Public demo (read-only)</button>
-          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIU','pio_civil'),('Electrical PIU','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" title="{{ user }}">{{ label }}</button>{% endfor %}
+          {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIU','pio_civil'),('Electrical PIU','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" data-p="{{ demo_role_tokens.get(user, '') }}" title="{{ user }}">{{ label }}</button>{% endfor %}
         </div>
-        <div>Public demo credentials are provided automatically. Staff roles require their own administrator-provided password.</div>
+        <div>Select any demo role to autofill both fields. Protected staff accounts still require their own password.</div>
       </details>{% endif %}
       <p class="security">🔒 Your session is protected · Version 2.0</p>
     </section>
@@ -51,8 +51,11 @@
     const username=document.getElementById('username'), remember=document.getElementById('remember-username');
     const saved=localStorage.getItem('collegeErpUsername');
     const password=document.getElementById('password'), demoUser={{ public_demo_username|tojson }}, demoToken={{ public_demo_token|tojson }};
-    if(saved){remember.checked=true;if(!demoToken){username.value=saved;password.focus()}}
-    username.addEventListener('input',()=>{if(username.value!==demoUser&&password.value===demoToken)password.value=''});
+    const demoPasswords={{ demo_role_tokens|tojson }};
+    if(demoToken)demoPasswords[demoUser]=demoToken;
+    if(saved){remember.checked=true;if(!demoToken||{{ prefill_demo|tojson }}){username.value=saved;password.value=demoPasswords[saved]||'';if(!password.value)password.focus()}}
+    username.addEventListener('input',()=>{if(Object.values(demoPasswords).includes(password.value)&&password.value!==demoPasswords[username.value])password.value=''});
+    document.querySelectorAll('.chip[data-u]').forEach(chip=>chip.addEventListener('click',()=>{username.value=chip.dataset.u;password.value=chip.dataset.p||'';document.getElementById('otp').value='';if(!password.value)password.focus()}));
     document.getElementById('public-demo-fill')?.addEventListener('click',()=>{username.value=demoUser;password.value=demoToken;document.getElementById('otp').value=''});
 
     document.getElementById('login-form').addEventListener('submit',()=>{
@@ -60,6 +63,6 @@
       else localStorage.removeItem('collegeErpUsername');
     });
   </script>
-  <script src="{{ url_for('static',filename='login-effects.js',v='20261225-public-demo') }}"></script><script src="{{ url_for('static',filename='intro.js',v='20261225-shared-transition') }}"></script>
+  <script src="{{ url_for('static',filename='login-effects.js',v='20261225-role-autofill') }}"></script><script src="{{ url_for('static',filename='intro.js',v='20261225-shared-transition') }}"></script>
 <script>if("serviceWorker" in navigator && (location.protocol==="https:" || location.hostname==="localhost"))navigator.serviceWorker.register("/service-worker.js").catch(()=>{});</script></body>
 </html>

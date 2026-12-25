@@ -198,7 +198,7 @@ def transition(conn,kind,item_id,action,data):
 @bp.get("/api/advanced/bootstrap")
 @guard()
 def bootstrap():
-    return jsonify(role=session["role"],username=session["username"],department=session.get("department"),management_category=session.get("management_category"),modules=session["modules"],departments=erp.DEPARTMENTS+erp.PIO_DEPARTMENTS,categories=erp.MANAGEMENT_CATEGORIES)
+    return jsonify(demo_role_login=bool(session.get("demo_role_login")),role=session["role"],username=session["username"],department=session.get("department"),management_category=session.get("management_category"),modules=session["modules"],departments=erp.DEPARTMENTS+erp.PIO_DEPARTMENTS,categories=erp.MANAGEMENT_CATEGORIES)
 
 @bp.get("/api/advanced/work")
 @guard("workflow")

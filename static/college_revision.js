@@ -6,7 +6,7 @@
  const call=async(url,method='GET',data)=>{const res=await erpFetch(url,{method,...(data===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});const json=await res.json();if(!res.ok)throw Error(json.error||'Unable to complete request');return json};
  const notify=(text,error=false)=>{if(typeof toast==='function')toast(text,error);else alert(text)};
  let hasPin=false;
- if(role==='HOD'){
+ if(role==='HOD'&&document.body.dataset.demoRole!=='true'){
   const settings=document.querySelector('#settings .settings-grid');
   const section=make('div','','panel');section.append(make('h2','HOD authorization PIN'),make('p','Use a separate six-digit PIN to confirm sending and receiving records.'));
   const form=make('form');const field=(name,label)=>{let l=make('label',label),i=make('input');i.type='password';i.name=name;i.autocomplete='off';i.required=name!=='old_pin';if(name!=='password'){i.inputMode='numeric';i.pattern='[0-9]{6}';i.maxLength=6}l.append(i);form.append(l);return l};

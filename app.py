@@ -6,6 +6,7 @@ import secrets
 import time
 import re
 import hashlib
+import hmac
 import json
 import smtplib
 import ssl
@@ -42,6 +43,8 @@ DEMO_MODE = os.environ.get("ERP_DEMO_MODE", "0") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY")
 DEMO_PASSWORD = os.environ.get("ERP_DEMO_PASSWORD", "")
 PUBLIC_DEMO_USERNAME = "public_demo"
+DEMO_ROLE_PROTECTED_ENDPOINTS = {"advanced.account_create", "advanced.account_change",
+    "advanced.two_factor_setup", "advanced.two_factor_confirm", "save_notification_settings"}
 PUBLIC_DEMO_READ_ENDPOINTS = {"dashboard", "get_record", "notification_feed", "college_print", "advanced.bootstrap", "advanced.search", "advanced.insights"}
 if DEMO_MODE and len(DEMO_PASSWORD) < 12:
     raise RuntimeError("Demo mode requires ERP_DEMO_PASSWORD of at least 12 characters, configured securely at runtime.")
@@ -266,6 +269,20 @@ def security_headers(response):
     return response
 
 
+def demo_role_eligible(conn, username):
+    """Only uncustomized, active seeded accounts can be entered from the public demo."""
+    if not DEMO_MODE or username not in USERS or not get_account(username, conn):
+        return False
+    return not any(conn.execute(sql, (username,)).fetchone() for sql in (
+        "SELECT 1 FROM user_passwords WHERE username=?",
+        "SELECT 1 FROM account_totp WHERE username=?",
+        "SELECT 1 FROM hod_pins WHERE username=?"))
+
+
+def demo_role_token(seed, username):
+    return hmac.new(seed.encode(), username.encode(), hashlib.sha256).hexdigest()
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -277,11 +294,17 @@ def login_required(view):
             return redirect(url_for("login"))
         with db() as connection:
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (session["username"],)).fetchone()
+            demo_role_valid = not session.get("demo_role_login") or demo_role_eligible(connection,session["username"])
         stamp = auth_stamp(row,user)
-        if not secrets.compare_digest(session.get("auth_stamp", ""), stamp) or (not row and not DEMO_MODE):
+        if not demo_role_valid or not secrets.compare_digest(session.get("auth_stamp", ""), stamp) or (not row and not DEMO_MODE):
             session.clear()
             return (jsonify(error="Sign in again."), 401) if request.path.startswith("/api/") else redirect(url_for("login"))
         session.update(user)
+        if session.get("demo_role_login"):
+            if request.endpoint in DEMO_ROLE_PROTECTED_ENDPOINTS or (request.endpoint == "college_pin" and request.method != "GET"):
+                return jsonify(error="Account and security changes are restricted in public demo sessions."),403
+            if request.endpoint == "get_notification_settings":
+                return jsonify(error="Notification destinations are private."),403
         if session["username"] == PUBLIC_DEMO_USERNAME:
             if not ((request.method in {"GET","HEAD"} and request.endpoint in PUBLIC_DEMO_READ_ENDPOINTS)
                     or (request.method == "POST" and request.endpoint == "advanced.assistant")):
@@ -414,6 +437,8 @@ def add_notification(connection, username, message, record_type="", record_id=""
             "INSERT INTO notifications (username,message,created_at,record_type,record_id,event_type) VALUES (?,?,?,?,?,?)",
             (username, message, datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d/%m/%Y, %I:%M %p"), record_type, record_id, event_type),
         )
+    if has_request_context() and session.get("demo_role_login"):
+        return  # public demo actions never send external email/SMS
     for channel, enabled, destination in (("email", prefs["email_enabled"], prefs["email"]), ("sms", prefs["sms_enabled"], prefs["mobile"])):
         if enabled and destination:
             connection.execute("INSERT INTO notification_outbox (username,channel,message,record_type,record_id) VALUES (?,?,?,?,?)", (username, channel, message, record_type, record_id))
@@ -616,9 +641,14 @@ def health():
 
 def render_login(prefill=False):
     token = ""
+    demo_role_tokens = {}
     if DEMO_MODE:
         token = session.setdefault("public_demo_token", secrets.token_urlsafe(24))
+        seed = session.setdefault("demo_role_seed", secrets.token_urlsafe(32))
+        with db() as conn:
+            demo_role_tokens = {u: demo_role_token(seed,u) for u in USERS if demo_role_eligible(conn,u)}
     return render_template("login.html", demo_mode=DEMO_MODE, public_demo_token=token,
+                           demo_role_tokens=demo_role_tokens,
                            public_demo_username=PUBLIC_DEMO_USERNAME, prefill_demo=prefill and DEMO_MODE)
 
 
@@ -637,18 +667,23 @@ def login():
                 flash("Too many sign-in attempts. Try again in 15 minutes.", "error")
                 return render_login(), 429
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (username,)).fetchone()
-            valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and username in USERS and secrets.compare_digest(password, DEMO_PASSWORD))))
+            valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and username in USERS and secrets.compare_digest(password.encode(), DEMO_PASSWORD.encode()))))
+            seed = session.get("demo_role_seed","")
+            demo_role_login = bool(seed and demo_role_eligible(connection,username)
+                                   and secrets.compare_digest(password.encode(),demo_role_token(seed,username).encode()))
+            if demo_role_login:
+                valid = True
             if username == PUBLIC_DEMO_USERNAME:
                 token = session.get("public_demo_token","")
                 valid = bool(user and token and secrets.compare_digest(password.encode(),token.encode()))
-            if valid and username != PUBLIC_DEMO_USERNAME:
+            if valid and username != PUBLIC_DEMO_USERNAME and not demo_role_login:
                 from advanced import verify_login_totp
                 valid = verify_login_totp(connection,username,request.form.get("otp",""))
             if valid:
                 connection.execute("DELETE FROM login_attempts WHERE key=?", (keys[0],))
                 asset_link = session.get("pending_asset")
                 session.clear()
-                session.update(username=username, auth_version=2, auth_stamp=auth_stamp(row,user), **user)
+                session.update(username=username, auth_version=2, auth_stamp=auth_stamp(row,user), demo_role_login=demo_role_login, **user)
                 session.permanent = True
                 csrf_token()
                 return redirect(url_for("dashboard",asset=asset_link) if asset_link else url_for("dashboard"))
@@ -699,7 +734,7 @@ def dashboard():
         run_advanced_jobs()
     notifications = visible_notifications()
     with db() as connection:
-        preferences = notification_preferences(connection, session["username"])
+        preferences = {} if session.get("demo_role_login") else notification_preferences(connection, session["username"])
     active_complaints = visible_rows("complaints")
     archived_complaints = visible_rows("complaints", True)
     counted = [r for r in active_complaints + archived_complaints if r["archive_reason"] != "Deleted"]
