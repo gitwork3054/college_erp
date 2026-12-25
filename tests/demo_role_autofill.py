@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as d:
     for name,account in erp.USERS.items():
         c=erp.app.test_client()
         page=Login(c.get('/'))
-        assert set(page.roles)==set(erp.USERS) and all(page.roles.values())
+        assert set(page.roles)==set(erp.USERS) and set(page.roles.values())=={erp.PUBLIC_DEMO_PASSCODE}
         assert erp.DEMO_PASSWORD not in page.roles.values()
         assert c.post('/', data=page.select(name)).status_code==302, name
         assert c.get('/dashboard').status_code==200,name
@@ -38,8 +38,10 @@ with tempfile.TemporaryDirectory() as d:
 
     a=erp.app.test_client(); b=erp.app.test_client()
     first=Login(a.get('/')); second=Login(b.get('/'))
-    assert first.roles['dean'] != second.roles['dean']
-    assert b.post('/',data=dict(second.fields,username='dean',password=first.roles['dean'])).status_code==200
+    assert first.roles['dean'] == second.roles['dean'] == erp.PUBLIC_DEMO_PASSCODE
+    assert first.fields['demo_login_ticket'] != second.fields['demo_login_ticket']
+    assert b.post('/',data=dict(second.select('dean'),demo_login_ticket=first.fields['demo_login_ticket'])).status_code==200
+    assert b.post('/',data=dict(second.select('dean'),password=secrets.token_urlsafe(16))).status_code==200
     assert b.get('/dashboard').status_code==302
     dean=clients['dean']
     with dean.session_transaction() as session: csrf=session['csrf']
@@ -54,7 +56,7 @@ with tempfile.TemporaryDirectory() as d:
     assert hod.get('/api/records/complaints/CMP-1002').status_code==404
     assert dean.get('/api/records/complaints/CMP-1002').status_code==200
 
-    # A staff password set after issuance invalidates both old tokens and logged-in public sessions.
+    # A staff password set after issuance invalidates both old tickets and logged-in public sessions.
     staff_password=secrets.token_urlsafe(24)
     with erp.db() as conn:
         conn.execute('INSERT INTO user_passwords VALUES (?,?)',('hod_anatomy',generate_password_hash(staff_password)))
@@ -64,8 +66,8 @@ with tempfile.TemporaryDirectory() as d:
     assert protected.roles['hod_anatomy']==''
     assert a.post('/',data=dict(protected.fields,username='hod_anatomy',password=staff_password)).status_code==302
     assert a.get('/api/advanced/bootstrap').json['demo_role_login'] is False
-    # Even an issued role token cannot be used in production.
+    # Even an issued demo ticket cannot be used in production.
     erp.DEMO_MODE=False
     assert not Login(b.get('/')).roles
     assert dean.get('/dashboard').status_code==302
-    print('PASS: isolated role tokens, protected staff authentication, access controls, production disabled')
+    print('PASS: session-bound demo tickets, protected staff authentication, access controls, production disabled')

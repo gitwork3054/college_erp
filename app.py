@@ -6,7 +6,6 @@ import secrets
 import time
 import re
 import hashlib
-import hmac
 import json
 import smtplib
 import ssl
@@ -43,6 +42,8 @@ DEMO_MODE = os.environ.get("ERP_DEMO_MODE", "0") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY")
 DEMO_PASSWORD = os.environ.get("ERP_DEMO_PASSWORD", "")
 PUBLIC_DEMO_USERNAME = "public_demo"
+# Intentionally public showcase passcode, never a staff or production credential.
+PUBLIC_DEMO_PASSCODE = "1234"
 DEMO_ROLE_PROTECTED_ENDPOINTS = {"advanced.account_create", "advanced.account_change",
     "advanced.two_factor_setup", "advanced.two_factor_confirm", "save_notification_settings"}
 PUBLIC_DEMO_READ_ENDPOINTS = {"dashboard", "get_record", "notification_feed", "college_print", "advanced.bootstrap", "advanced.search", "advanced.insights"}
@@ -277,10 +278,6 @@ def demo_role_eligible(conn, username):
         "SELECT 1 FROM user_passwords WHERE username=?",
         "SELECT 1 FROM account_totp WHERE username=?",
         "SELECT 1 FROM hod_pins WHERE username=?"))
-
-
-def demo_role_token(seed, username):
-    return hmac.new(seed.encode(), username.encode(), hashlib.sha256).hexdigest()
 
 
 def login_required(view):
@@ -640,15 +637,15 @@ def health():
 
 
 def render_login(prefill=False):
-    token = ""
-    demo_role_tokens = {}
+    ticket = ""
+    demo_role_passwords = {}
     if DEMO_MODE:
-        token = session.setdefault("public_demo_token", secrets.token_urlsafe(24))
-        seed = session.setdefault("demo_role_seed", secrets.token_urlsafe(32))
+        ticket = session.setdefault("demo_login_ticket", secrets.token_urlsafe(32))
         with db() as conn:
-            demo_role_tokens = {u: demo_role_token(seed,u) for u in USERS if demo_role_eligible(conn,u)}
-    return render_template("login.html", demo_mode=DEMO_MODE, public_demo_token=token,
-                           demo_role_tokens=demo_role_tokens,
+            demo_role_passwords = {u: PUBLIC_DEMO_PASSCODE for u in USERS if demo_role_eligible(conn,u)}
+    return render_template("login.html", demo_mode=DEMO_MODE, demo_login_ticket=ticket,
+                           public_demo_password=PUBLIC_DEMO_PASSCODE if DEMO_MODE else "",
+                           demo_role_passwords=demo_role_passwords,
                            public_demo_username=PUBLIC_DEMO_USERNAME, prefill_demo=prefill and DEMO_MODE)
 
 
@@ -668,14 +665,16 @@ def login():
                 return render_login(), 429
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (username,)).fetchone()
             valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and username in USERS and secrets.compare_digest(password.encode(), DEMO_PASSWORD.encode()))))
-            seed = session.get("demo_role_seed","")
-            demo_role_login = bool(seed and demo_role_eligible(connection,username)
-                                   and secrets.compare_digest(password.encode(),demo_role_token(seed,username).encode()))
+            expected_ticket = session.get("demo_login_ticket","")
+            supplied_ticket = request.form.get("demo_login_ticket","")
+            public_demo_signin = bool(DEMO_MODE and expected_ticket
+                and secrets.compare_digest(expected_ticket.encode(), supplied_ticket.encode())
+                and secrets.compare_digest(password.encode(), PUBLIC_DEMO_PASSCODE.encode()))
+            demo_role_login = bool(public_demo_signin and demo_role_eligible(connection,username))
             if demo_role_login:
                 valid = True
             if username == PUBLIC_DEMO_USERNAME:
-                token = session.get("public_demo_token","")
-                valid = bool(user and token and secrets.compare_digest(password.encode(),token.encode()))
+                valid = bool(user and public_demo_signin)
             if valid and username != PUBLIC_DEMO_USERNAME and not demo_role_login:
                 from advanced import verify_login_totp
                 valid = verify_login_totp(connection,username,request.form.get("otp",""))

@@ -24,11 +24,12 @@ with tempfile.TemporaryDirectory() as directory:
     visitor = erp.app.test_client()
     fields = Fields(visitor.get('/')).values
     assert fields['username'] == erp.PUBLIC_DEMO_USERNAME
-    assert fields['password'] and fields['password'] != erp.DEMO_PASSWORD
+    assert fields['password'] == erp.PUBLIC_DEMO_PASSCODE and fields['password'] != erp.DEMO_PASSWORD
     other = erp.app.test_client()
     other_fields = Fields(other.get('/')).values
-    assert other_fields['password'] != fields['password']
-    assert other.post('/', data={**other_fields, 'password':fields['password']}).status_code == 200
+    assert other_fields['password'] == fields['password']
+    assert other_fields['demo_login_ticket'] != fields['demo_login_ticket']
+    assert other.post('/', data={**other_fields, 'demo_login_ticket':fields['demo_login_ticket']}).status_code == 200
     assert other.get('/dashboard').status_code == 302
     assert visitor.post('/', data=fields).status_code == 302
     assert visitor.get('/dashboard').status_code == 200
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert visitor.get('/api/advanced/search?q=Anatomy').status_code == 200
     assert visitor.get('/reports/college?dataset=complaints&id=CMP-1001').status_code == 200
     with visitor.session_transaction() as session:
-        assert 'public_demo_token' not in session
+        assert 'demo_login_ticket' not in session
         csrf = session['csrf']
     for method, path in [('POST','/api/complaints'), ('PATCH','/api/complaints/CMP-1001'),
                          ('DELETE','/api/inventory/INV-501'), ('POST','/api/notification-settings')]:
