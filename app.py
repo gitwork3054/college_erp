@@ -41,6 +41,8 @@ DATABASE.parent.mkdir(parents=True, exist_ok=True)
 DEMO_MODE = os.environ.get("ERP_DEMO_MODE", "0") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY")
 DEMO_PASSWORD = os.environ.get("ERP_DEMO_PASSWORD", "")
+PUBLIC_DEMO_USERNAME = "public_demo"
+PUBLIC_DEMO_READ_ENDPOINTS = {"dashboard", "get_record", "notification_feed", "college_print", "advanced.bootstrap", "advanced.search", "advanced.insights"}
 if DEMO_MODE and len(DEMO_PASSWORD) < 12:
     raise RuntimeError("Demo mode requires ERP_DEMO_PASSWORD of at least 12 characters, configured securely at runtime.")
 if not DEMO_MODE and (not SECRET_KEY or len(SECRET_KEY) < 32):
@@ -102,6 +104,9 @@ def account_from_row(row):
 def get_account(username, connection=None):
     if not username:
         return None
+    if username == PUBLIC_DEMO_USERNAME:
+        return {"name":"Public Demo","role":"Visitor","department":"Anatomy","management_category":None,
+                "modules":["complaints","inventory","insights","search"],"account_version":1} if DEMO_MODE else None
     if connection is None:
         with db() as conn:
             return get_account(username,conn)
@@ -277,6 +282,10 @@ def login_required(view):
             session.clear()
             return (jsonify(error="Sign in again."), 401) if request.path.startswith("/api/") else redirect(url_for("login"))
         session.update(user)
+        if session["username"] == PUBLIC_DEMO_USERNAME:
+            if not ((request.method in {"GET","HEAD"} and request.endpoint in PUBLIC_DEMO_READ_ENDPOINTS)
+                    or (request.method == "POST" and request.endpoint == "advanced.assistant")):
+                return jsonify(error="Public demo is read-only."),403
         # Feature flags can only restrict, never broaden, role permissions.
         kind = (request.view_args or {}).get("kind", "")
         endpoint_modules = {"create_complaint":"complaints","create_inventory":"inventory","create_pio_report":"pio"}
@@ -292,6 +301,10 @@ def may_view(record, table, identity=None):
     role = identity.get("role")
     if not permitted(KIND_MODULE.get(table,table),identity):
         return False
+    if role == "Visitor":
+        return (DEMO_MODE and record["department"] == "Anatomy"
+                and (table, record["id"]) in {("complaints","CMP-1001"),("inventory","INV-501")}
+                and not record["created_by"] and not record["attachment"])
     if role == "Dean":
         return True
     if table == "pio_reports":
@@ -304,6 +317,8 @@ def may_view(record, table, identity=None):
 
 
 def may_edit(record):
+    if session.get("role") == "Visitor":
+        return False
     return session.get("role") == "Dean" or bool(record["created_by"] and record["created_by"] == session.get("username")) or (
         "subject" in record.keys() and session.get("role") == "HOD" and record["department"] == session.get("department"))
 
@@ -312,7 +327,7 @@ def may_edit(record):
 def record_for_user(row):
     result = dict(row)
     result["can_edit"] = may_edit(row)
-    result["can_delete"] = (session.get("role") == "Dean" or row["created_by"] == session.get("username")) and not result.get("archived", 0)
+    result["can_delete"] = session.get("role") != "Visitor" and (session.get("role") == "Dean" or row["created_by"] == session.get("username")) and not result.get("archived", 0)
     return result
 
 
@@ -321,7 +336,7 @@ def visible_rows(table, archived=False):
         return []
     department = session.get("department")
     query, params = f"SELECT * FROM {table} WHERE archived = ?", (1 if archived else 0,)
-    if session.get("role") not in {"Dean", "HOD", "Management"}:
+    if session.get("role") not in {"Dean", "HOD", "Management", "Visitor"}:
         return []
     if session.get("role") == "Management":
         query += " AND category = ?"
@@ -331,7 +346,7 @@ def visible_rows(table, archived=False):
         params += (department,)
     query += " ORDER BY rowid DESC"
     with db() as connection:
-        return [record_for_user(row) for row in connection.execute(query, params)]
+        return [record_for_user(row) for row in connection.execute(query, params) if session.get("role") != "Visitor" or may_view(row,table)]
 
 
 def visible_pio_reports(archived=False):
@@ -369,6 +384,8 @@ def notification_allowed(connection, row, identity):
 
 
 def visible_notifications():
+    if session.get("role") == "Visitor":
+        return []
     username = session.get("username", "")
     with db() as connection:
         if not notification_preferences(connection, username)["in_app"]:
@@ -379,6 +396,8 @@ def visible_notifications():
 
 
 def unread_count():
+    if session.get("role") == "Visitor":
+        return 0
     with db() as connection:
         if not notification_preferences(connection, session["username"])["in_app"]:
             return 0
@@ -595,6 +614,14 @@ def health():
         return {"status": "unavailable"}, 503
 
 
+def render_login(prefill=False):
+    token = ""
+    if DEMO_MODE:
+        token = session.setdefault("public_demo_token", secrets.token_urlsafe(24))
+    return render_template("login.html", demo_mode=DEMO_MODE, public_demo_token=token,
+                           public_demo_username=PUBLIC_DEMO_USERNAME, prefill_demo=prefill and DEMO_MODE)
+
+
 @app.route("/", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -602,16 +629,19 @@ def login():
         password = request.form.get("password", "")
         user = get_account(username)
         now = int(time.time())
-        keys = ("user:" + username[:100], "ip:" + (request.remote_addr or "unknown"))
+        keys = (("visitor:" + (request.remote_addr or "unknown")) if username == PUBLIC_DEMO_USERNAME else "user:" + username[:100], "ip:" + (request.remote_addr or "unknown"))
         with db() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM login_attempts WHERE window_start < ?", (now - 900,))
             if any(connection.execute("SELECT 1 FROM login_attempts WHERE key=? AND failures>=?", (key, limit)).fetchone() for key, limit in zip(keys, (10, 60))):
                 flash("Too many sign-in attempts. Try again in 15 minutes.", "error")
-                return render_template("login.html", demo_mode=DEMO_MODE), 429
+                return render_login(), 429
             row = connection.execute("SELECT password_hash FROM user_passwords WHERE username=?", (username,)).fetchone()
             valid = bool(user and ((check_password_hash(row["password_hash"], password) if row else DEMO_MODE and username in USERS and secrets.compare_digest(password, DEMO_PASSWORD))))
-            if valid:
+            if username == PUBLIC_DEMO_USERNAME:
+                token = session.get("public_demo_token","")
+                valid = bool(user and token and secrets.compare_digest(password.encode(),token.encode()))
+            if valid and username != PUBLIC_DEMO_USERNAME:
                 from advanced import verify_login_totp
                 valid = verify_login_totp(connection,username,request.form.get("otp",""))
             if valid:
@@ -625,14 +655,14 @@ def login():
             for key in keys:
                 connection.execute("INSERT INTO login_attempts VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET failures=failures+1", (key, 1, now))
         flash("Invalid username or password.", "error")
-    return render_template("login.html", demo_mode=DEMO_MODE)
+    return render_login(prefill=request.method == "GET")
 
 
 @app.cli.command("set-password")
 @click.argument("username")
 def set_password(username):
     """Set or rotate an individual password without exposing it in shell history."""
-    if not get_account(username):
+    if username == PUBLIC_DEMO_USERNAME or not get_account(username):
         raise click.ClickException("Unknown or inactive account.")
     password = click.prompt("New password", hide_input=True, confirmation_prompt=True)
     if len(password) < 12:
@@ -648,7 +678,7 @@ def set_password(username):
 @click.argument("username")
 def reset_two_factor(username):
     """Recover an account's authenticator through the trusted hosting console."""
-    if not get_account(username):
+    if username == PUBLIC_DEMO_USERNAME or not get_account(username):
         raise click.ClickException("Unknown or inactive account.")
     if not click.confirm("Remove the authenticator and invalidate all sessions?"):
         return
@@ -663,9 +693,10 @@ def reset_two_factor(username):
 @app.get("/dashboard")
 @login_required
 def dashboard():
-    schedule_due_reminders()
-    from advanced import run_advanced_jobs
-    run_advanced_jobs()
+    if session.get("role") != "Visitor":
+        schedule_due_reminders()
+        from advanced import run_advanced_jobs
+        run_advanced_jobs()
     notifications = visible_notifications()
     with db() as connection:
         preferences = notification_preferences(connection, session["username"])
@@ -736,9 +767,10 @@ def mark_notifications_read():
 @app.get("/api/notifications")
 @login_required
 def notification_feed():
-    schedule_due_reminders()
-    from advanced import run_advanced_jobs
-    run_advanced_jobs()
+    if session.get("role") != "Visitor":
+        schedule_due_reminders()
+        from advanced import run_advanced_jobs
+        run_advanced_jobs()
     notifications = visible_notifications()
     return jsonify(
         notifications=notifications,

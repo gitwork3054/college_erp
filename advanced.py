@@ -293,7 +293,7 @@ def accounts():
 @guard("governance",dean=True)
 def account_create():
     data=payload();username=value(data,"username",True,50).lower(); name=value(data,"name",True,120);role=value(data,"role")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,49}",username) or role not in {"HOD","PIO","Management"}: fail("Choose a valid username and non-Dean role.")
+    if username == erp.PUBLIC_DEMO_USERNAME or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,49}",username) or role not in {"HOD","PIO","Management"}: fail("Choose a valid username and non-Dean role.")
     department=data.get("department") or None;category=data.get("category") or None
     if role=="HOD" and department not in erp.DEPARTMENTS or role=="PIO" and department not in erp.PIO_DEPARTMENTS or role=="Management" and category not in erp.MANAGEMENT_CATEGORIES: fail("Select a valid role scope.")
     if role=="Management":department=None

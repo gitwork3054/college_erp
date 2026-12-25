@@ -41,7 +41,7 @@ function form(title,fields,submit,after,extra=[]){
 }
 async function init(){
  if(!identity)identity=await api('/bootstrap');
- const available=[];if(allowed('workflow'))available.push(['work','Work']);if(Object.keys(modules).some(allowed))available.push(['ops','Operations']);if(allowed('insights'))available.push(['insights','Insights']);if(allowed('search'))available.push(['search','Search']);if(allowed('governance'))available.push(['admin','Administration']);available.push(['security','Security']);
+ const available=[];if(allowed('workflow'))available.push(['work','Work']);if(Object.keys(modules).some(allowed))available.push(['ops','Operations']);if(allowed('insights'))available.push(['insights','Insights']);if(allowed('search'))available.push(['search','Search']);if(allowed('governance'))available.push(['admin','Administration']);if(identity.role!=='Visitor')available.push(['security','Security']);
  if(!available.some(([key])=>key===selectedTab))selectedTab=available[0][0];
  tabs.replaceChildren(...available.map(([key,title])=>{const b=button(title,()=>{selectedTab=key;render()});b.setAttribute('role','tab');b.setAttribute('aria-selected',String(key===selectedTab));b.className=key===selectedTab?'active':'';return b}));
 }

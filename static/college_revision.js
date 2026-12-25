@@ -24,7 +24,7 @@
   const row=make('div','','college-actions');const sel=make('select');[['letterhead','College letterhead'],['blank','Blank paper'],['stationery','Preprinted letterhead']].forEach(([v,t])=>{const o=make('option',t);o.value=v;sel.append(o)});
   const b=button('Preview / Print',()=>preview(kind,record.id,sel.value));row.append(sel,b);
   const logs=make('details');logs.append(make('summary','Activity log'));const list=make('div');logs.append(list);logs.addEventListener('toggle',async()=>{if(!logs.open)return;try{const out=await call('/api/college/logs/'+kind+'/'+encodeURIComponent(record.id));list.replaceChildren();if(!out.rows.length)list.append(make('p','No updates recorded.'));out.rows.forEach(r=>list.append(make('p',r.created_at+' · '+r.actor+' · '+r.action)))}catch(e){list.textContent=e.message}});
-  parent.append(row,logs);
+  parent.append(row);if(role!=='Visitor')parent.append(logs);
  };
  const forms=[['complaint-modal','complaints'],['inventory-modal','inventory'],['pio-modal','pio']];
  forms.forEach(([id,kind])=>{
