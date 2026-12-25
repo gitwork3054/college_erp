@@ -1,5 +1,15 @@
 /* Blue college identity intro: runs before the login page. */
-.erp-intro{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#173e87 0%,#101f43 42%,#070e20 80%);color:#f1f7ff;overflow:hidden;transition:opacity .5s ease,visibility .5s ease}
+.erp-intro{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:transparent;color:#f1f7ff;overflow:hidden;transition:opacity .5s ease,visibility .5s ease}
+.erp-intro::before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,#173e87 0%,#101f43 42%,#070e20 80%);transition:opacity 1.05s cubic-bezier(.22,.75,.22,1)}
+.erp-intro.handoff::before{opacity:0}
+.erp-intro.handoff .intro-title,.erp-intro.handoff .intro-subtitle,.erp-intro.handoff .intro-progress,.erp-intro.handoff .intro-skip{opacity:0;animation:none;transition:opacity .32s ease-out;pointer-events:none}
+.erp-intro.handoff .intro-orbit{z-index:2;will-change:transform}
+.erp-intro.handoff .intro-orbit::before{inset:var(--flight-inner-inset,0px);transition:inset 1.05s cubic-bezier(.22,.75,.22,1)}
+.erp-intro.handoff .intro-orbit::after{inset:var(--flight-outer-inset,-14px);transition:inset 1.05s cubic-bezier(.22,.75,.22,1)}
+.login-handoff .brand-lockup,.login-handoff .mobile-logo{visibility:hidden}
+.login-reveal .login-card{animation:loginCardReveal .95s cubic-bezier(.22,.75,.22,1) both}
+@keyframes loginCardReveal{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+
 .erp-intro.dismissed{opacity:0;visibility:hidden;pointer-events:none}
 .intro-content{text-align:center;position:relative;padding:30px;animation:introArrive .75s ease both}
 .intro-orbit{position:relative;width:205px;height:205px;margin:0 auto 38px;display:grid;place-items:center}
@@ -16,5 +26,5 @@
 @keyframes introText{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @keyframes introProgress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 .intro-seen .erp-intro{display:none}
-@media(prefers-reduced-motion:reduce){.erp-intro *,.erp-intro *::before,.erp-intro *::after{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){.erp-intro,.erp-intro::before,.login-reveal .login-card{animation:none!important;transition:none!important}.erp-intro *,.erp-intro *::before,.erp-intro *::after{animation:none!important;transition:none!important}}
 @media(max-width:500px){.intro-orbit{width:175px;height:175px}.intro-orbit img{width:150px;height:150px}.intro-subtitle{font-size:10px;max-width:290px}}
