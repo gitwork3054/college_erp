@@ -27,10 +27,10 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% if demo_mode %}<input type="hidden" name="demo_login_ticket" value="{{ demo_login_ticket }}">{% endif %}
         <label for="username">Username</label>
-        <input id="username" name="username" value="{{ public_demo_username if prefill_demo else '' }}" autocomplete="username" placeholder="Enter your username" required>
+        <input id="username" name="username" value="{{ default_demo_username if prefill_demo else '' }}" autocomplete="username" placeholder="Enter your username" required>
         <label for="password">Password</label>
         <div class="password-wrap">
-          <input id="password" name="password" value="{{ public_demo_password if prefill_demo else '' }}" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+          <input id="password" name="password" value="{{ demo_role_passwords.get(default_demo_username, '') if prefill_demo else '' }}" type="password" autocomplete="current-password" placeholder="Enter your password" required>
           <button type="button" class="eye" onclick="togglePassword()">Show</button>
         </div>
         <label for="otp">Authenticator code (if enabled)</label><input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="6-digit code">
@@ -39,7 +39,7 @@
       </form>
       {% if demo_mode %}<details class="demo-hint">
         <summary>DEMO ACCESS</summary>
-        <div class="chips"><button type="button" id="public-demo-fill" class="chip">Public demo (read-only)</button>
+        <div class="chips">
           {% for label, user in [('Dean','dean'),('Anatomy HOD','hod_anatomy'),('Physiology HOD','hod_physiology'),('Biochemistry HOD','hod_biochemistry'),('Pathology HOD','hod_pathology'),('Microbiology HOD','hod_microbiology'),('Pharmacology HOD','hod_pharmacology'),('Civil PIU','pio_civil'),('Electrical PIU','pio_electrical'),('IT Management','manager_it'),('Infrastructure','manager_infrastructure'),('Equipment','manager_equipment'),('Maintenance','manager_maintenance'),('Safety','manager_safety'),('General Management','manager_other')] %}<button type="button" class="chip" data-u="{{ user }}" data-p="{{ demo_role_passwords.get(user, '') }}" title="{{ user }}">{{ label }}</button>{% endfor %}
         </div>
         <div>Select a demo role to autofill both fields. Demo password: <strong>{{ public_demo_password }}</strong>. Protected staff accounts require their own password.</div>
@@ -51,13 +51,11 @@
     function togglePassword(){const p=document.getElementById('password');const b=document.querySelector('.eye');p.type=p.type==='password'?'text':'password';b.textContent=p.type==='password'?'Show':'Hide'}
     const username=document.getElementById('username'), remember=document.getElementById('remember-username');
     const saved=localStorage.getItem('collegeErpUsername');
-    const password=document.getElementById('password'), demoUser={{ public_demo_username|tojson }}, demoPasscode={{ public_demo_password|tojson }};
+    const password=document.getElementById('password'), demoPasscode={{ public_demo_password|tojson }};
     const demoPasswords={{ demo_role_passwords|tojson }};
-    if(demoPasscode)demoPasswords[demoUser]=demoPasscode;
-    if(saved){remember.checked=true;if(!demoPasscode||{{ prefill_demo|tojson }}){username.value=saved;password.value=demoPasswords[saved]||'';if(!password.value)password.focus()}}
+    if(saved==='public_demo'){localStorage.removeItem('collegeErpUsername')}else if(saved){remember.checked=true;if(!demoPasscode||{{ prefill_demo|tojson }}){username.value=saved;password.value=demoPasswords[saved]||'';if(!password.value)password.focus()}}
     username.addEventListener('input',()=>{if(Object.values(demoPasswords).includes(password.value)&&password.value!==demoPasswords[username.value])password.value=''});
     document.querySelectorAll('.chip[data-u]').forEach(chip=>chip.addEventListener('click',()=>{username.value=chip.dataset.u;password.value=chip.dataset.p||'';document.getElementById('otp').value='';if(!password.value)password.focus()}));
-    document.getElementById('public-demo-fill')?.addEventListener('click',()=>{username.value=demoUser;password.value=demoPasscode;document.getElementById('otp').value=''});
 
     document.getElementById('login-form').addEventListener('submit',()=>{
       if(remember.checked)localStorage.setItem('collegeErpUsername',username.value.trim());

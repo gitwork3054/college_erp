@@ -41,12 +41,12 @@ DATABASE.parent.mkdir(parents=True, exist_ok=True)
 DEMO_MODE = os.environ.get("ERP_DEMO_MODE", "0") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY")
 DEMO_PASSWORD = os.environ.get("ERP_DEMO_PASSWORD", "")
+# Retired visitor username is reserved; old visitor sessions can no longer sign in.
 PUBLIC_DEMO_USERNAME = "public_demo"
 # Intentionally public showcase passcode, never a staff or production credential.
 PUBLIC_DEMO_PASSCODE = "1234"
 DEMO_ROLE_PROTECTED_ENDPOINTS = {"advanced.account_create", "advanced.account_change",
     "advanced.two_factor_setup", "advanced.two_factor_confirm", "save_notification_settings"}
-PUBLIC_DEMO_READ_ENDPOINTS = {"dashboard", "get_record", "notification_feed", "college_print", "advanced.bootstrap", "advanced.search", "advanced.insights"}
 if DEMO_MODE and len(DEMO_PASSWORD) < 12:
     raise RuntimeError("Demo mode requires ERP_DEMO_PASSWORD of at least 12 characters, configured securely at runtime.")
 if not DEMO_MODE and (not SECRET_KEY or len(SECRET_KEY) < 32):
@@ -106,11 +106,8 @@ def account_from_row(row):
     return {"name":data["name"],"role":data["role"],"department":data["department"],"management_category":data["management_category"],"modules":sorted(modules.intersection(restricted) if data["role"]!="Dean" else modules),"account_version":data["version"]}
 
 def get_account(username, connection=None):
-    if not username:
+    if not username or username == PUBLIC_DEMO_USERNAME:
         return None
-    if username == PUBLIC_DEMO_USERNAME:
-        return {"name":"Public Demo","role":"Visitor","department":"Anatomy","management_category":None,
-                "modules":["complaints","inventory","insights","search"],"account_version":1} if DEMO_MODE else None
     if connection is None:
         with db() as conn:
             return get_account(username,conn)
@@ -302,10 +299,6 @@ def login_required(view):
                 return jsonify(error="Account and security changes are restricted in public demo sessions."),403
             if request.endpoint == "get_notification_settings":
                 return jsonify(error="Notification destinations are private."),403
-        if session["username"] == PUBLIC_DEMO_USERNAME:
-            if not ((request.method in {"GET","HEAD"} and request.endpoint in PUBLIC_DEMO_READ_ENDPOINTS)
-                    or (request.method == "POST" and request.endpoint == "advanced.assistant")):
-                return jsonify(error="Public demo is read-only."),403
         # Feature flags can only restrict, never broaden, role permissions.
         kind = (request.view_args or {}).get("kind", "")
         endpoint_modules = {"create_complaint":"complaints","create_inventory":"inventory","create_pio_report":"pio"}
@@ -321,10 +314,6 @@ def may_view(record, table, identity=None):
     role = identity.get("role")
     if not permitted(KIND_MODULE.get(table,table),identity):
         return False
-    if role == "Visitor":
-        return (DEMO_MODE and record["department"] == "Anatomy"
-                and (table, record["id"]) in {("complaints","CMP-1001"),("inventory","INV-501")}
-                and not record["created_by"] and not record["attachment"])
     if role == "Dean":
         return True
     if table == "pio_reports":
@@ -337,8 +326,6 @@ def may_view(record, table, identity=None):
 
 
 def may_edit(record):
-    if session.get("role") == "Visitor":
-        return False
     return session.get("role") == "Dean" or bool(record["created_by"] and record["created_by"] == session.get("username")) or (
         "subject" in record.keys() and session.get("role") == "HOD" and record["department"] == session.get("department"))
 
@@ -347,7 +334,7 @@ def may_edit(record):
 def record_for_user(row):
     result = dict(row)
     result["can_edit"] = may_edit(row)
-    result["can_delete"] = session.get("role") != "Visitor" and (session.get("role") == "Dean" or row["created_by"] == session.get("username")) and not result.get("archived", 0)
+    result["can_delete"] = (session.get("role") == "Dean" or row["created_by"] == session.get("username")) and not result.get("archived", 0)
     return result
 
 
@@ -356,7 +343,7 @@ def visible_rows(table, archived=False):
         return []
     department = session.get("department")
     query, params = f"SELECT * FROM {table} WHERE archived = ?", (1 if archived else 0,)
-    if session.get("role") not in {"Dean", "HOD", "Management", "Visitor"}:
+    if session.get("role") not in {"Dean", "HOD", "Management"}:
         return []
     if session.get("role") == "Management":
         query += " AND category = ?"
@@ -366,7 +353,7 @@ def visible_rows(table, archived=False):
         params += (department,)
     query += " ORDER BY rowid DESC"
     with db() as connection:
-        return [record_for_user(row) for row in connection.execute(query, params) if session.get("role") != "Visitor" or may_view(row,table)]
+        return [record_for_user(row) for row in connection.execute(query, params)]
 
 
 def visible_pio_reports(archived=False):
@@ -404,8 +391,6 @@ def notification_allowed(connection, row, identity):
 
 
 def visible_notifications():
-    if session.get("role") == "Visitor":
-        return []
     username = session.get("username", "")
     with db() as connection:
         if not notification_preferences(connection, username)["in_app"]:
@@ -416,8 +401,6 @@ def visible_notifications():
 
 
 def unread_count():
-    if session.get("role") == "Visitor":
-        return 0
     with db() as connection:
         if not notification_preferences(connection, session["username"])["in_app"]:
             return 0
@@ -646,7 +629,8 @@ def render_login(prefill=False):
     return render_template("login.html", demo_mode=DEMO_MODE, demo_login_ticket=ticket,
                            public_demo_password=PUBLIC_DEMO_PASSCODE if DEMO_MODE else "",
                            demo_role_passwords=demo_role_passwords,
-                           public_demo_username=PUBLIC_DEMO_USERNAME, prefill_demo=prefill and DEMO_MODE)
+                           default_demo_username=next(iter(demo_role_passwords), ""),
+                           prefill_demo=prefill and DEMO_MODE)
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -656,7 +640,7 @@ def login():
         password = request.form.get("password", "")
         user = get_account(username)
         now = int(time.time())
-        keys = (("visitor:" + (request.remote_addr or "unknown")) if username == PUBLIC_DEMO_USERNAME else "user:" + username[:100], "ip:" + (request.remote_addr or "unknown"))
+        keys = ("user:" + username[:100], "ip:" + (request.remote_addr or "unknown"))
         with db() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM login_attempts WHERE window_start < ?", (now - 900,))
@@ -673,9 +657,7 @@ def login():
             demo_role_login = bool(public_demo_signin and demo_role_eligible(connection,username))
             if demo_role_login:
                 valid = True
-            if username == PUBLIC_DEMO_USERNAME:
-                valid = bool(user and public_demo_signin)
-            if valid and username != PUBLIC_DEMO_USERNAME and not demo_role_login:
+            if valid and not demo_role_login:
                 from advanced import verify_login_totp
                 valid = verify_login_totp(connection,username,request.form.get("otp",""))
             if valid:
@@ -727,10 +709,9 @@ def reset_two_factor(username):
 @app.get("/dashboard")
 @login_required
 def dashboard():
-    if session.get("role") != "Visitor":
-        schedule_due_reminders()
-        from advanced import run_advanced_jobs
-        run_advanced_jobs()
+    schedule_due_reminders()
+    from advanced import run_advanced_jobs
+    run_advanced_jobs()
     notifications = visible_notifications()
     with db() as connection:
         preferences = {} if session.get("demo_role_login") else notification_preferences(connection, session["username"])
@@ -801,10 +782,9 @@ def mark_notifications_read():
 @app.get("/api/notifications")
 @login_required
 def notification_feed():
-    if session.get("role") != "Visitor":
-        schedule_due_reminders()
-        from advanced import run_advanced_jobs
-        run_advanced_jobs()
+    schedule_due_reminders()
+    from advanced import run_advanced_jobs
+    run_advanced_jobs()
     notifications = visible_notifications()
     return jsonify(
         notifications=notifications,
