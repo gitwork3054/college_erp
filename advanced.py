@@ -478,6 +478,7 @@ def update_asset(id):
     data=payload()
     with write() as conn:
         r=operation_record(conn,"assets",id)
+        erp.convert_gujarati_mapping(data,erp.GUJARATI_RECORD_FIELDS["advanced.update_asset"],r)
         state=data.get("state",r["state"])
         if state not in ("Active","Under maintenance","Retired"): fail("Invalid asset state.")
         fields={"title":clean(data.get("title",r["title"]),True,150),"serial":clean(data.get("serial",r["serial"]),False,100),"location":clean(data.get("location",r["location"]),False,150),"warranty_end":day(data.get("warranty_end",r["warranty_end"]),False),"state":state}

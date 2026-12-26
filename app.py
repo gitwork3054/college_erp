@@ -23,6 +23,8 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from gujarati import convert as gujarati_convert, RECORD_FIELDS as GUJARATI_RECORD_FIELDS
+
 from flask import (Flask, Response, flash, jsonify, redirect, render_template,
                    request, send_from_directory, session, url_for, has_request_context)
 from werkzeug.utils import secure_filename
@@ -257,6 +259,50 @@ def csrf_protect():
             return jsonify(error="Session expired or invalid request. Reload and try again."), 403
 
 
+def gujarati_request_mode():
+    if request.headers.get("X-ERP-Language") != "gu":
+        return None
+    return request.headers.get("X-ERP-Gujarati-Input", "phonetic")
+
+
+def convert_gujarati_mapping(data, fields, existing=None):
+    mode=gujarati_request_mode()
+    if mode not in {"phonetic","english"}:
+        return
+    for key in fields.intersection(data):
+        value=data[key]
+        if isinstance(value,str) and len(value)<=10000 and (existing is None or key not in existing.keys() or value != existing[key]):
+            data[key]=gujarati_convert(value,mode)
+
+
+@app.before_request
+def convert_gujarati_record_fields():
+    # Server-side conversion means the stored record is Gujarati for every reader.
+    # Language is an input preference, never an authorization or routing control.
+    if request.method not in {"POST","PATCH","PUT"} or request.headers.get("X-ERP-Language") != "gu":
+        return
+    fields = GUJARATI_RECORD_FIELDS.get(request.endpoint)
+    if not fields or not session.get("username"):
+        return
+    mode = request.headers.get("X-ERP-Gujarati-Input", "phonetic")
+    if mode not in {"phonetic","english"}:
+        return jsonify(error="Choose a valid Gujarati input mode."),400
+    # Edits convert only changed fields, after scoped record lookup.
+    if request.endpoint in {"update_record","advanced.update_asset"}:
+        return
+    if request.is_json:
+        data = request.get_json(silent=True)
+        if not isinstance(data,dict):
+            return
+        convert_gujarati_mapping(data,fields)
+    else:
+        data = request.form.copy()
+        for key in fields.intersection(data):
+            values = data.getlist(key)
+            data.setlist(key,[gujarati_convert(v,mode) if len(v)<=10000 else v for v in values])
+        request.form = data
+
+
 @app.after_request
 def security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -307,6 +353,18 @@ def login_required(view):
             return (jsonify(error="Record not available."),404) if request.endpoint == "get_record" else (jsonify(error="Module access disabled."),403)
         return view(*args, **kwargs)
     return wrapped
+
+
+@app.post("/api/gujarati/convert")
+@login_required
+def preview_gujarati():
+    data=request.get_json(silent=True)
+    if not isinstance(data,dict) or not isinstance(data.get("text"),str) or len(data["text"])>10000:
+        return jsonify(error="Enter up to 10,000 characters."),400
+    mode=data.get("mode","phonetic")
+    if mode not in {"phonetic","english"}:
+        return jsonify(error="Choose a valid Gujarati input mode."),400
+    return jsonify(text=gujarati_convert(data["text"],mode))
 
 
 def may_view(record, table, identity=None):
@@ -1158,6 +1216,7 @@ def update_record(kind, item_id):
             return jsonify(error="Record not found."), 404
         if not may_view(record, table) or not may_edit(record):
             return jsonify(error="Only the creator of this entry or the Dean can edit it."), 403
+        convert_gujarati_mapping(data,GUJARATI_RECORD_FIELDS["update_record"],record)
         dean = session.get("role") == "Dean"
         wf=connection.execute("SELECT stage FROM work_items WHERE kind=? AND record_id=?",("pio" if table=="pio_reports" else table,item_id)).fetchone()
         if wf and wf["stage"] not in ("Closed","Rejected") and ((dean and data.get("status",record["status"])!=record["status"]) or data.get("category",record["category"])!=record["category"]):

@@ -9,7 +9,7 @@
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('erpTheme')||'light'}catch(e){}</script>
 </head>
 <body class="app-page" data-role="{{ user.role }}" data-demo-role="{{ 'true' if user.demo_role_login else 'false' }}">
-<script>window.erpCSRF={{ csrf_token()|tojson }};function erpFetch(url, options={}){const headers=new Headers(options.headers||{});headers.set("X-CSRF-Token",window.erpCSRF);return fetch(url,{...options,headers});}window.erpNotificationSettings={{ notification_preferences|tojson }};</script>
+<script>window.erpCSRF={{ csrf_token()|tojson }};function erpFetch(url, options={}){const headers=new Headers(options.headers||{});headers.set("X-CSRF-Token",window.erpCSRF);if(localStorage.getItem("erpLanguage")==="gu"){headers.set("X-ERP-Language","gu");headers.set("X-ERP-Gujarati-Input",localStorage.getItem("erpGujaratiInput")||"phonetic");}return fetch(url,{...options,headers});}window.erpNotificationSettings={{ notification_preferences|tojson }};</script>
   {% macro complaint_table(rows, limit=0) %}
   <div class="table-wrap"><table><thead><tr><th data-i18n>Complaint ID</th><th data-i18n>Department</th><th data-i18n>Category</th><th data-i18n>Subject</th><th data-i18n>Priority</th><th data-i18n>Status</th><th data-i18n>Date</th><th>Details</th></tr></thead><tbody>
   {% for item in rows[:limit] if limit %}<tr onclick="erpRecordDetails(this,event)" class="record-row" data-kind="complaints" data-record='{{ item|tojson }}'><td><strong>{{ item.id }}</strong></td><td data-value="{{ item.department }}">{{ item.department }}</td><td data-value="{{ item.category }}">{{ item.category }}</td><td data-value="{{ item.subject }}">{{ item.subject }}</td><td><span class="pill priority-{{ item.priority|lower }}" data-value="{{ item.priority }}">{{ item.priority }}</span></td><td><span class="pill status-{{ item.status|lower|replace(' ','-') }}" data-value="{{ item.status }}">{{ item.status }}</span></td><td>{{ item.date }}</td><td><button type="button" class="record-open">Open <span aria-hidden="true">↗</span></button></td></tr>{% endfor %}
@@ -266,5 +266,6 @@ dialog.addEventListener('click',event=>{if(event.target===dialog)window.erpClose
 
 </script><dialog id="adv-dialog" class="adv-dialog"><div class="adv-dialog-shell"><header><h2 id="adv-dialog-title"></h2><button type="button" class="adv-close" aria-label="Close">×</button></header><div id="adv-dialog-content"></div></div></dialog>
 <script src="{{ url_for('static',filename='advanced.js',v='20261225-role-autofill') }}"></script>
+<script src="{{ url_for('static',filename='gujarati-input.js',v='20261226-gujarati-input') }}"></script>
 </body>
 </html>
